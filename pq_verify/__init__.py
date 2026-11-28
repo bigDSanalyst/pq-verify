@@ -13,7 +13,7 @@ Author: Nicholas Maino (iamweare) — Melbourne AU
 License: MIT
 """
 
-__version__ = "2.20.0"
+__version__ = "2.21.0"
 __author__ = "Nicholas Maino (iamweare)"
 __license__ = "MIT"
 
