@@ -5,6 +5,13 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **v2.21.0 has its own Zenodo deposit**,
+  [10.5281/zenodo.24634847](https://doi.org/10.5281/zenodo.24634847).
+  CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
+  name it, replacing v2.20.0's.
+
 ### Fixed
 
 - **`--audit-harness` and `--audit-contained`: an operating-system error
