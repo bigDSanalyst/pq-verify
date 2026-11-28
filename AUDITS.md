@@ -105,7 +105,7 @@ byte-for-byte**.
 ## What each audit checks
 
 Four checks per target, all against pq-verify's own FIPS 203/204 reference —
-not against the implementation itself (three until the release after 2.20.0;
+not against the implementation itself (three before 2.21.0;
 see the note after the list):
 
 1. **Primitivity** — that ζ has the multiplicative order the scheme requires.

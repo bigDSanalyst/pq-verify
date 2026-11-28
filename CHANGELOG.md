@@ -3,7 +3,22 @@
 All notable changes to pq-verify. This project follows [semantic
 versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.21.0] — 2026-11-29
+
+A correctness release. Many of its fixes close a way pq-verify could
+report VERIFIED for something it had not checked. The NTT scan verified
+beside a check that failed without a finding, dropped a Freivalds check
+that raised, and left its KAT out of the verdict: `--audit-so` now counts
+four checks, not three. The ACVP suites verified with tests they could not
+run, and the KEM, DSA and SLH-DSA audits with a stage no vector reached.
+The Action's `verified` output could be `true` with nothing to check, or
+for a hybrid transcript that did not verify. A run whose only failures are
+checks that could not run is now CANNOT VERIFY, not FINDINGS PRESENT; the
+exit code is 1 either way. Two additions: `--audit-kem --constant-time`
+checks the operands of the divisions a library executes on secrets
+(`PQV013`), the leak behind KyberSlash; and one rule from each stage's
+outcome to the verdict, which `--audit-mceliece` is the first report
+through.
 
 ### Added
 
