@@ -37,7 +37,17 @@ Never ship a build linked with the harness: it is deterministic by design.
 
 Three calling conventions are recognised, by symbol name:
   pqcrystals    pq-crystals/dilithium ref and PQClean: signatures carry a
-                length (size_t *siglen / size_t siglen)
+                length (size_t *siglen / size_t siglen). Their plain
+                signature() and verify() differ, though, and ctypes cannot
+                tell them apart: PQClean's take no context (five arguments,
+                crypto_sign/*/api.h) beside *_ctx forms that take it; the
+                ref's take it (seven arguments), and it exports no *_ctx
+                form. A plain form bound beside its *_ctx form, or under
+                PQClean's namespace (PQCLEAN_*), is called as PQClean
+                declares it, and a non-empty context through it is not
+                applicable, naming the *_ctx form. Any other plain form is
+                called as the ref's. A build that leaves the *_ctx forms out
+                and does not use PQClean's names still reads as the ref's.
   mldsa-native  pq-code-package/mldsa-native v2 (2.0.0, 2026-08, and
                 later): fixed-size signatures, an external-mu flag, a native
                 HashML-DSA API
@@ -143,7 +153,8 @@ def resolve_symbols(exported, param_set, explicit=None, prefix=None):
             ambiguous[role] = sorted(cands)
     # PQClean exports crypto_sign_signature (no context) next to
     # crypto_sign_signature_ctx; the context-taking one is FIPS 204's API.
-    # An entry point named explicitly is never dropped.
+    # An entry point named explicitly is never dropped, and via() uses it
+    # before the *_ctx form found beside it.
     for ctx_role, plain in (('sign_ctx', 'sign'), ('verify_ctx', 'verify')):
         if found.get(ctx_role) and not explicit.get(plain):
             found[plain] = None
@@ -265,6 +276,11 @@ class VendorDSA:
         self.lib = _ct.CDLL(self.path)
         exported = exported_symbols(self.path)
         self.sym, self.ambiguous = resolve_symbols(exported, param_set, symbols, prefix)
+        # The roles the caller named (--dsa-symbol, `symbols=`). via() uses a
+        # named entry point before one found beside it: a named `sign` or
+        # `verify` is not set aside for the *_ctx form auto-detection found.
+        self.explicit = {role for role, s in (symbols or {}).items()
+                         if s and role in _ROLES}
         try:
             self.abi = abi or bound_abi(self.sym, exported)
         except MixedBinding:
@@ -290,6 +306,12 @@ class VendorDSA:
                 f.restype = _ct.c_int
                 # Each call's buffers sit between guard bytes (pq_verify.bounds).
                 self._fn[role] = Guarded(f, role)
+        # Whether a bound plain signature()/verify() takes a context argument
+        # (the pqcrystals convention; see the module docstring). ctypes cannot
+        # tell the two apart, so this is read off the binding, not probed: a
+        # probe would call one of them wrongly.
+        self.plain_takes_ctx = {role: self._plain_takes_ctx(role)
+                                for role in ('sign', 'verify') if self.has(role)}
         self._rng = None
         if self.sym.get('rng'):
             self._rng = _HarnessRNG(self.lib)
@@ -306,23 +328,43 @@ class VendorDSA:
 
     # ---- capability --------------------------------------------------------
 
+    def _plain_takes_ctx(self, role):
+        """Whether the plain signature()/verify() bound as `role` takes a
+        context argument (the pqcrystals convention). A symbol named like the
+        *_ctx form does, whatever role it was named under. PQClean's plain
+        forms do not (api.h): told by the *_ctx form bound beside them, or by
+        PQClean's namespace when a build leaves the *_ctx forms out. Any other
+        plain form is pq-crystals ref's, which takes the context."""
+        s = self.sym[role].lower()
+        if _re.search(_ROLES[role + '_ctx'], s):
+            return True
+        return not (self.has(role + '_ctx') or s.startswith('pqclean_'))
+
     def has(self, role):
         return role in self._fn
 
     def via(self, op):
-        """The entry point `op` would use, or None."""
+        """The entry point `op` would use, or None. For the pure interface,
+        the plain signature()/verify() the caller named is used before the
+        *_ctx form found beside it; otherwise the *_ctx form, FIPS 204's API,
+        before the plain one."""
         r = self.has
         rng = r('rng')
+
+        def pick(plain, ctx):
+            if r(plain) and (plain in self.explicit or not r(ctx)):
+                return plain
+            return ctx if r(ctx) else (plain if r(plain) else None)
+
+        sign, verify = pick('sign', 'sign_ctx'), pick('verify', 'verify_ctx')
         table = {
             'keygen': ('keypair' if r('keypair') and rng else
                        'keypair_seed' if r('keypair_seed') else None),
             'sign_internal': 'sign_internal' if r('sign_internal') else None,
             'verify_internal': 'verify_internal' if r('verify_internal') else None,
-            'sign_pure': ('sign_ctx' if r('sign_ctx') and rng else
-                          'sign' if r('sign') and rng else
+            'sign_pure': (sign if sign and rng else
                           'sign_internal' if r('sign_internal') else None),
-            'verify_pure': ('verify_ctx' if r('verify_ctx') else
-                            'verify' if r('verify') else
+            'verify_pure': (verify if verify else
                             'verify_internal' if r('verify_internal') else None),
             'sign_prehash': ('sign_prehash' if r('sign_prehash') else
                              'sign_internal' if r('sign_internal') else None),
@@ -426,11 +468,21 @@ class VendorDSA:
         if self.abi == 'oqs' and role == 'sign' and ctx:
             raise NotApplicable("OQS_SIG_*_sign takes no context; a non-empty one "
                                 "needs *_sign_with_ctx_str")
+        # PQClean's plain signature() takes no context (five arguments); the
+        # ref's does (seven). Which one is bound is plain_takes_ctx.
+        plain = (self.abi == 'pqcrystals' and role == 'sign'
+                 and not self.plain_takes_ctx['sign'])
+        if plain and ctx:
+            raise NotApplicable(self._no_context('sign'))
         self._queue(rnd)
         if self.abi == 'oqs':
             ctx_args = (_buf(ctx), _ct.c_size_t(len(ctx))) if role == 'sign_ctx' else ()
             rc = self._fn[role](sig, _ct.byref(siglen), _buf(m), _ct.c_size_t(len(m)),
                                 *ctx_args, _buf(sk))
+            fixed = False
+        elif plain:
+            rc = self._fn[role](sig, _ct.byref(siglen), _buf(m), _ct.c_size_t(len(m)),
+                                _buf(sk))
             fixed = False
         elif self.abi in ('pqcrystals', 'mldsa-native-v1'):
             rc = self._fn[role](sig, _ct.byref(siglen), _buf(m), _ct.c_size_t(len(m)),
@@ -495,6 +547,14 @@ class VendorDSA:
                                 f"{len(pk)} bytes cannot be passed")
         return _buf(pk)
 
+    def _no_context(self, role):
+        """Why a case with a context cannot go through the plain `role`
+        (signature() or verify()): it takes none. The *_ctx form, where the
+        library has one, is the entry point that does."""
+        plain, ctx = self.sym[role], self.sym.get(role + '_ctx')
+        return (f"{plain} takes no context, as PQClean's api.h declares: a non-empty "
+                f"one cannot be passed to it" + (f" and needs {ctx}" if ctx else ""))
+
     def verify_internal(self, pre, m, sig, pk):
         if not self.has('verify_internal'):
             raise NotApplicable("no verify_internal entry point")
@@ -519,12 +579,20 @@ class VendorDSA:
         if role is None:
             raise NotApplicable("no pure verification entry point")
         f, s, p = self._fn[role], self._sig_arg(sig), self._pk_arg(pk)
+        # PQClean's plain verify() takes no context (five arguments); the
+        # ref's does (seven). Which one is bound is plain_takes_ctx.
+        plain = (self.abi == 'pqcrystals' and role == 'verify'
+                 and not self.plain_takes_ctx['verify'])
+        if plain and ctx:
+            raise NotApplicable(self._no_context('verify'))
         if self.abi == 'oqs':
             if role == 'verify' and ctx:
                 raise NotApplicable("OQS_SIG_*_verify takes no context; a non-empty "
                                     "one needs *_verify_with_ctx_str")
             ctx_args = (_buf(ctx), _ct.c_size_t(len(ctx))) if role == 'verify_ctx' else ()
             rc = f(_buf(m), _ct.c_size_t(len(m)), s, _ct.c_size_t(len(sig)), *ctx_args, p)
+        elif plain:
+            rc = f(s, _ct.c_size_t(len(sig)), _buf(m), _ct.c_size_t(len(m)), p)
         elif self.abi in ('pqcrystals', 'mldsa-native-v1'):
             rc = f(s, _ct.c_size_t(len(sig)), _buf(m), _ct.c_size_t(len(m)), _buf(ctx),
                    _ct.c_size_t(len(ctx)), p)
