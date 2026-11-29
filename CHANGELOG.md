@@ -23,10 +23,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
   `--audit-dsa` it was `PQV008`, ML-DSA's conformance rule. They are now the
   error-level rule `PQV014`, "Secret-dependent branch or memory address under
   Valgrind memcheck", whatever the function is called. No other finding
-  changes rule and no rule is renamed. These change rule and fingerprint once
-  (`<library>:PQV014`, for `:PQV001` or `:PQV008`); the fingerprint is what
-  keeps a finding the same across runs, so they start over as new findings.
-  ML-DSA's declassification policy findings stay `PQV008`.
+  changes rule and no rule is renamed. These change rule and fingerprint
+  once, to `<library>:PQV014`; the fingerprint is what keeps a finding the
+  same across runs, so they start over as new findings. ML-DSA's
+  declassification policy findings stay `PQV008`.
 - **`tools/doctor.py --apply` re-pinned a file no suite had run.** A suite
   whose reference implementation was not installed only warned, and the
   re-pin went ahead: a NIST file with a wrong ML-KEM answer, which the
