@@ -22,7 +22,8 @@ shown() escapes one value where it is printed. guarded_output() is the
 backstop around the whole command line: whatever reaches sys.stdout or
 sys.stderr without shown() still cannot act on the terminal, no line can
 start with "::", and no "##[" is left anywhere. pq-verify itself prints none
-of these.
+of these. A library an audit loads writes to the process's descriptors, not
+to sys.stdout, and nothing here sees what it writes (LIMITS.md).
 """
 
 import contextlib

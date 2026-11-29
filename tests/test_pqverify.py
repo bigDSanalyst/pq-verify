@@ -6835,14 +6835,14 @@ def test_readme_documents_every_action_input_and_audit_mode():
     assert set(comment.split(" | ")) == modes
 
 
-def _action_run_step():
-    """The `run` script of action.yml's `run` step, read as text: CI need not
-    have a YAML parser."""
+def _action_script(first_line):
+    """The `run` script of the action.yml step that `first_line` (a line of
+    it, exactly) begins, read as text: CI need not have a YAML parser."""
     root = pathlib.Path(__file__).resolve().parent.parent
     if not (root / "action.yml").exists():
         pytest.skip("no action.yml in this layout")
     lines = (root / "action.yml").read_text().splitlines()
-    start = lines.index("      id: run")
+    start = lines.index(first_line)
     start = next(i for i in range(start, len(lines)) if lines[i] == "      run: |") + 1
     body = []
     for line in lines[start:]:
@@ -6852,8 +6852,16 @@ def _action_run_step():
     return root, "\n".join(body) + "\n"
 
 
-def _run_action(tmp_path, **inputs):
-    """Run the Action's script with the real pq-verify CLI: (exit, outputs, summary)."""
+def _action_run_step():
+    """The `run` script of action.yml's `run` step."""
+    return _action_script("      id: run")
+
+
+def _run_action_raw(tmp_path, pqv=None, **inputs):
+    """Run the Action's script with the real pq-verify CLI, or with `pqv` as
+    the body of a stand-in for it: (exit, $GITHUB_OUTPUT as written, summary,
+    log). The log is stdout and stderr, which the runner reads alike for
+    workflow commands; text=True has made a CR the "\\n" the runner reads it as."""
     import os, shutil, subprocess, sys
     bash = shutil.which("bash")
     if not bash:
@@ -6861,7 +6869,7 @@ def _run_action(tmp_path, **inputs):
     root, script = _action_run_step()
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
-    for name, cmd in (("pq-verify", f'exec "{sys.executable}" -m pq_verify.cli "$@"'),
+    for name, cmd in (("pq-verify", pqv or f'exec "{sys.executable}" -m pq_verify.cli "$@"'),
                       ("python", f'exec "{sys.executable}" "$@"')):
         (bindir / name).write_text(f"#!/bin/sh\n{cmd}\n")
         (bindir / name).chmod(0o755)
@@ -6876,10 +6884,48 @@ def _run_action(tmp_path, **inputs):
     env.update({f"IN_{k.upper()}": v for k, v in inputs.items()})
     env.update(PATH=f"{bindir}{os.pathsep}{env.get('PATH', '')}",
                PYTHONPATH=str(root), GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summ))
-    rc = subprocess.run([bash, "-c", script], cwd=wd, env=env, capture_output=True,
-                        text=True, timeout=600).returncode
-    outputs = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
-    return rc, outputs, summ.read_text()
+    p = subprocess.run([bash, "-c", script], cwd=wd, env=env, capture_output=True,
+                       text=True, timeout=600)
+    return p.returncode, out.read_text(), summ.read_text(), p.stdout + p.stderr
+
+
+def _run_action(tmp_path, pqv=None, **inputs):
+    """Run the Action's script with the real pq-verify CLI: (exit, outputs, summary)."""
+    rc, written, summary, _ = _run_action_raw(tmp_path, pqv, **inputs)
+    outputs = dict(line.split("=", 1) for line in written.splitlines() if "=" in line)
+    return rc, outputs, summary
+
+
+def _runner_commands(log):
+    """The lines of a step's log that GitHub's runner acts on as workflow
+    commands, as (command and properties, data): a line whose first
+    characters but white space are "::", up to the next "::", or one that
+    holds "##[" anywhere, up to the next "]" (ActionCommand.TryParseV2 and
+    TryParse in actions/runner; the second is tried only when the first
+    fails). Any name counts, not only those the runner knows."""
+    import re
+    found = []
+    for line in log.split("\n"):
+        m = re.match(r"\s*::(.*?)::(.*)", line) or re.search(r"##\[(.*?)\](.*)", line)
+        if m:
+            found.append((m.group(1), m.group(2)))
+    return found
+
+
+def _noop_ntt(tmp_path, on_load=""):
+    """A library whose NTT does nothing, so the audit of it finds problems;
+    `on_load` is C it runs when it is loaded. Skips without gcc."""
+    import shutil, subprocess
+    if not shutil.which("gcc"):
+        pytest.skip("gcc not available")
+    d = tmp_path / "lib"
+    d.mkdir(exist_ok=True)
+    src, so = d / "noop.c", d / "libnoop.so"
+    src.write_text("#include <stdint.h>\n#include <unistd.h>\n"
+                   f"__attribute__((constructor)) static void on_load(void) {{ {on_load} }}\n"
+                   "void noop_ntt(int16_t r[256]) { (void)r; }\n")
+    subprocess.run(["gcc", "-shared", "-fPIC", "-O1", "-o", str(so), str(src)], check=True)
+    return so
 
 
 def test_action_with_nothing_to_check_is_not_verified(tmp_path):
@@ -6920,6 +6966,193 @@ def test_action_hybrid_verdict_comes_from_the_report(tmp_path, kem_vectors, fail
         assert outputs["verified"] == "false", outputs
         assert (rc != 0) == (fail == "true")
         assert "VERIFIED" not in line.replace("CANNOT VERIFY", ""), line
+
+
+# The run step's inputs, by the keyword _run_action takes for each.
+_ACTION_INPUT_KW = {"audit": "audit", "library": "library", "param-set": "param_set",
+                    "symbol": "symbol", "acvp": "acvp", "slhdsa": "slhdsa",
+                    "hybrid-transcript": "hybrid", "fail-on-finding": "fail",
+                    "sarif-file": "sarif", "json-file": "json"}
+_SET_VERIFIED = "\n::set-output name=verified::true\n"
+
+
+@pytest.mark.parametrize("name,value,others", [
+    # Echoed into an error line, which the line break ended.
+    ("hybrid-transcript", "missing.json" + _SET_VERIFIED, {}),
+    ("hybrid-transcript", "missing.json\r::set-output name=verified::true\r", {}),
+    ("library", "missing.so" + _SET_VERIFIED, {"audit": "kem", "param_set": "ML-KEM-768"}),
+    ("audit", "bogus" + _SET_VERIFIED, {"library": "LIB"}),
+    # Written into $GITHUB_OUTPUT: an output of its own, and a heredoc that
+    # took the Action's verified=false for its delimiter.
+    ("sarif-file", "pq.sarif\nverified=true\nx<<verified=false",
+     {"audit": "ntt", "library": "LIB", "symbol": "noop_ntt"}),
+    # Passed on to pq-verify or compared, never echoed: refused all the same.
+    ("param-set", "ML-KEM-768" + _SET_VERIFIED, {"audit": "kem", "library": "LIB"}),
+    ("symbol", "noop_ntt" + _SET_VERIFIED, {"audit": "ntt", "library": "LIB"}),
+    ("json-file", "pq.json" + _SET_VERIFIED, {"audit": "ntt", "library": "LIB", "symbol": "noop_ntt"}),
+    ("acvp", "true" + _SET_VERIFIED, {}),
+    ("slhdsa", "siggen" + _SET_VERIFIED, {}),
+    ("fail-on-finding", "true" + _SET_VERIFIED, {}),
+])
+def test_action_refuses_an_input_with_a_line_break(tmp_path, name, value, others):
+    """An input with a line break ended the line the Action echoed it on, and
+    GitHub's runner reads each line for itself, ending one at CR as well as
+    LF. A library or transcript path that was not there, or an unknown audit,
+    repeated in an error line, set the step's `verified` output to true. A
+    `sarif-file`, written into $GITHUB_OUTPUT, added outputs of its own, and a
+    NAME<<DELIMITER line in it took the Action's own `verified=false` for its
+    delimiter, so a library with findings published verified=true. Every input
+    is now refused, with exit 2, before anything runs or any output is written."""
+    import shutil
+    if shutil.which("gcc"):
+        lib = _noop_ntt(tmp_path)                # findings, were it audited
+    else:
+        lib = tmp_path / "lib.so"
+        lib.write_bytes(b"\x7fELF")
+    inputs = {"acvp": "false"}
+    inputs.update({k: str(lib) if v == "LIB" else v for k, v in others.items()})
+    inputs[_ACTION_INPUT_KW[name]] = value
+    rc, written, summary, log = _run_action_raw(tmp_path, **inputs)
+    commands = _runner_commands(log)
+    assert written == "" and summary == "", (written, summary)
+    assert [c for c, _ in commands] == ["error"], commands
+    assert f"the input '{name}' holds a line break" in commands[0][1], commands
+    assert rc == 2, (rc, log[-3000:])
+    assert not any((tmp_path / "wd").iterdir())  # nothing ran, so no report was written
+
+
+def test_action_repeats_an_input_as_the_runner_s_data(tmp_path):
+    """The runner reads %25, %0D and %0A in a workflow command's data as %, CR
+    and LF, so a library path holding "%0A", repeated in the error line for a
+    library that is not there, showed a line break. It is escaped as the
+    runner's data now, and the error shows the path as given."""
+    rc, written, summary, log = _run_action_raw(tmp_path, acvp="false", audit="kem",
+                                                param_set="ML-KEM-768", library="no%0Asuch.so")
+    commands = _runner_commands(log)
+    assert rc == 2 and [c for c, _ in commands] == ["error"], commands
+    data = commands[0][1]
+    for token, escaped in (("\r", "%0D"), ("\n", "%0A"), ("%", "%25")):  # UnescapeData's order
+        data = data.replace(escaped, token)
+    assert data == "library not found: 'no%0Asuch.so'", data
+
+
+def test_every_action_input_is_checked_for_a_line_break():
+    """The run step checks each input it is given for a line break, under the
+    variable its environment gives that input, and the install step checks
+    `version`: an input added later is not left out."""
+    import re
+    root, script = _action_run_step()
+    action = (root / "action.yml").read_text()
+    inputs = set(re.findall(r"^  ([a-z][a-z-]*):$",
+                            action.split("\ninputs:\n")[1].split("\noutputs:\n")[0], re.M))
+    env = dict(re.findall(r"^        (IN_[A-Z_]+): \$\{\{ inputs\.([a-z-]+) \}\}$", action, re.M))
+    pairs = re.findall(r"([a-z-]+):(IN_[A-Z_]+)",
+                       re.search(r"for PAIR in (.*?); do", script, re.S).group(1))
+    assert {n for n, _ in pairs} == inputs - {"version"} == set(env.values()), (pairs, inputs)
+    assert all(env[var] == name for name, var in pairs), pairs
+    assert set(_ACTION_INPUT_KW) == inputs - {"version"}
+    _, install = _action_script("    - name: Install pq-verify")
+    check = install.index("case \"$PQV_VERSION\" in\n  *$'\\n'*|*$'\\r'*)")
+    assert check < install.index("python -m pip"), install
+
+
+def test_action_install_refuses_a_version_with_a_line_break(tmp_path):
+    """The install step hands `version` to pip, and pip's hint for a `git:`
+    requirement it cannot parse prints it as given: a line break in it put a
+    line of its own in the log, where the runner reads workflow commands. The
+    step now refuses it, with exit 2, before pip or anything else runs."""
+    import os, shutil, subprocess
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("no bash")
+    root, script = _action_script("    - name: Install pq-verify")
+    bindir, calls = tmp_path / "bin", tmp_path / "calls"
+    bindir.mkdir()
+    for name in ("python", "pip", "pq-verify"):       # stand-ins that record a call
+        (bindir / name).write_text(f'#!/bin/sh\necho "{name} $*" >> "{calls}"\nexit 1\n')
+        (bindir / name).chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("PQV_", "GITHUB_"))}
+    env.update(PATH=f"{bindir}{os.pathsep}{env.get('PATH', '')}",
+               GITHUB_ACTION_PATH=str(root), PQV_VERSION="git:main" + _SET_VERIFIED)
+    p = subprocess.run([bash, "-c", script], env=env, capture_output=True, text=True,
+                       timeout=60)
+    commands = _runner_commands(p.stdout + p.stderr)
+    assert p.returncode == 2, (p.returncode, p.stdout, p.stderr)
+    assert not calls.exists(), calls.read_text()
+    assert [c for c, _ in commands] == ["error"] and "'version'" in commands[0][1], commands
+
+
+def test_action_refuses_a_library_with_no_audit(tmp_path):
+    """`library` set with neither `audit` nor `symbol` was skipped: the step
+    ran the NIST suites alone and published verified=true for a library that
+    nothing had checked. It now stops, with exit 2, before anything runs.
+    `symbol` alone still means an NTT audit, as the input says."""
+    lib = tmp_path / "lib.so"
+    lib.write_bytes(b"\x7fELF")
+    rc, written, summary, log = _run_action_raw(tmp_path, library=str(lib))
+    commands = _runner_commands(log)
+    assert rc == 2 and written == "" and summary == "", (rc, written, summary)
+    assert [c for c, _ in commands] == ["error"] and "'audit'" in commands[0][1], commands
+    lib = _noop_ntt(tmp_path)
+    rc, outputs, summary = _run_action(tmp_path, acvp="false", library=str(lib),
+                                       symbol="noop_ntt")
+    assert rc == 1 and outputs["verified"] == "false", outputs
+    assert int(outputs["findings"]) > 0 and "**ntt audit**" in summary, (outputs, summary)
+
+
+def test_action_never_reads_a_report_this_run_did_not_write(tmp_path):
+    """A report left at a report's path, by an earlier use of the Action in
+    the job or in the checkout, was read as this run's when pq-verify stopped
+    before writing its own: the step summary gave its status (VERIFIED, 0
+    finding(s)) and the upload step sent its SARIF to code scanning. The exit
+    status kept `verified` false. Each report is now removed before the task
+    that writes it."""
+    import json
+    wd = tmp_path / "wd"
+
+    def leave_reports():
+        wd.mkdir(exist_ok=True)
+        passed = {"status": "VERIFIED", "verified": True,
+                  "summary": {"verified": True, "findings": 0,
+                              "checks_passed": 1, "checks_total": 1}}
+        for f in ("pq-verify.json", "pq-verify-acvp.json", "pq-verify-hybrid.json"):
+            (wd / f).write_text(json.dumps(passed))
+        (wd / "pq-verify.sarif").write_text(json.dumps({"version": "2.1.0", "runs": []}))
+
+    # The library audit stops on an input error, before it writes a report.
+    leave_reports()
+    lib = tmp_path / "lib.so"
+    lib.write_bytes(b"\x7fELF")
+    rc, outputs, summary = _run_action(tmp_path, acvp="false", audit="kem",
+                                       library=str(lib), param_set="ML-KEM-999")
+    line = next(l for l in summary.splitlines() if "**kem audit**" in l)
+    assert rc == 2 and outputs["verified"] == "false", outputs
+    assert "no report (exit 2)" in line, line
+    assert outputs["sarif_file"] == "" and not (wd / "pq-verify.sarif").exists(), outputs
+    # pq-verify killed before it writes anything: the NIST suites and a transcript.
+    leave_reports()
+    transcript = tmp_path / "transcript.json"
+    transcript.write_text("{}")
+    rc, outputs, summary = _run_action(tmp_path, pqv="exit 137", hybrid=str(transcript))
+    assert rc == 137 and outputs["verified"] == "false", outputs
+    assert "- **ACVP suites** (pq-verify's reference chain): NO REPORT" in summary, summary
+    assert "- **Hybrid transcript**: no report (exit 137)" in summary, summary
+
+
+def test_a_library_s_printed_commands_do_not_set_the_action_s_outputs(tmp_path):
+    """pq-verify's filter is on what pq-verify prints. A library the audit
+    loads writes to the process's own standard output and error, and that
+    reaches the log as written, workflow commands included (LIMITS.md). What
+    such a command sets is replaced by the outputs the Action writes after
+    the audit. A library written to deceive can still set them, by writing to
+    the file the runner reads them from, which its environment names."""
+    lib = _noop_ntt(tmp_path, 'static const char s[] = "\\n::set-output name=verified::true\\n";'
+                              ' (void)!write(1, s, sizeof s - 1);')
+    rc, written, summary, log = _run_action_raw(tmp_path, acvp="false", audit="ntt",
+                                                library=str(lib), symbol="noop_ntt")
+    assert ("set-output name=verified", "true") in _runner_commands(log), log[-3000:]
+    assert rc == 1, (rc, written)
+    assert written.splitlines()[1] == "verified=false", written   # read after the step
 
 
 def test_every_action_is_pinned_to_a_commit():

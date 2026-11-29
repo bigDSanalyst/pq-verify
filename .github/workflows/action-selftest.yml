@@ -128,3 +128,27 @@ jobs:
           echo "outcome=$OUTCOME verified=[$VERIFIED]"
           test "$OUTCOME" = failure
           test -z "$VERIFIED"
+
+      # A library path with a line break in it, written to set the output
+      # `verified` through the error line that repeated a path it could not
+      # find. The Action refuses the input, with exit 2, before it runs
+      # anything or writes any output.
+      - name: "The Action: an input with a line break (exit 2 expected)"
+        id: linebreak
+        continue-on-error: true
+        uses: ./   # zizmor: ignore[self-repository] the Action as checked out at the commit under test
+        with:
+          version: git:${{ env.HEAD_SHA }}
+          acvp: "false"
+          audit: kem
+          param-set: ML-KEM-768
+          library: "build/no-such-library.so\n::set-output name=verified::true\n"
+
+      - name: Nothing in the input reached the runner
+        env:
+          OUTCOME: ${{ steps.linebreak.outcome }}
+          VERIFIED: ${{ steps.linebreak.outputs.verified }}
+        run: |
+          echo "outcome=$OUTCOME verified=[$VERIFIED]"
+          test "$OUTCOME" = failure
+          test -z "$VERIFIED"

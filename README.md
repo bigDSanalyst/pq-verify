@@ -323,7 +323,7 @@ reference chain:
 
 | Input | Default | Purpose |
 |---|---|---|
-| `audit` | — | `kem`, `dsa`, `slhdsa` (v2.16.0 and later), `fndsa` (FIPS 206 draft track), `hbs` (pqv_hbs adapter) or `ntt` |
+| `audit` | — | `kem`, `dsa`, `slhdsa` (v2.16.0 and later), `fndsa` (FIPS 206 draft track), `hbs` (pqv_hbs adapter) or `ntt`. Needed with `library`, unless `symbol` is set (then `ntt`) |
 | `library` | — | the compiled `.so` to audit. It runs inside the job, with the job's permissions and secrets |
 | `param-set` | — | with `kem`, `dsa`, `slhdsa` or `fndsa`: e.g. `ML-KEM-768`, `ML-DSA-65`, `SLH-DSA-SHA2-128f`, `FN-DSA-512` |
 | `symbol` | — | with `ntt`: the exported NTT symbol (`nm -D lib.so \| grep -i ntt`) |
@@ -337,13 +337,16 @@ reference chain:
 Outputs: `verified` (true only if every task that ran verified; with
 `acvp: false` and no library or transcript nothing runs, and the step fails
 with `verified` false), `findings`, `sarif-file`. Every input reaches the shell through the environment, never by
-template substitution, and every action the Action uses is pinned to a commit.
+template substitution, and one that holds a line break is refused, with exit
+2: the runner reads each line of the log and of the step's output file for
+itself. Every action the Action uses is pinned to a commit.
 So is every action in this repository's own workflows, and a zizmor job fails
 CI on any workflow finding. CI also runs the Action itself, as a workflow
 would, on GitHub's runner: the NIST suites and an audit of PQClean's NTT with
 its SARIF uploaded to code scanning, and a hybrid transcript written to set the
 `verified` output through the runner's workflow commands, which must set
-nothing.
+nothing, and a library path with a line break written to do the same, which
+the Action must refuse.
 Pin the Action itself to a full release tag, as the examples above do, or to a
 commit SHA. Do not use `@v1`: it marks the first upload and does not move to
 new releases. On v2.16.0 or earlier, also set `version` (for example
@@ -351,7 +354,8 @@ new releases. On v2.16.0 or earlier, also set `version` (for example
 pq-verify otherwise.
 
 The library runs inside the job, with the job's permissions and any secrets in
-its environment, and it can make the audit report a pass it did not earn
+its environment, and it can make the audit report a pass it did not earn, in
+the Action's outputs too, and write what it likes to the job's log
 ([LIMITS.md](https://github.com/bigDSanalyst/pq-verify/blob/main/LIMITS.md#what-a-pass-is-about)). Audit only a build the job would
 run anyway, and never a pull request's build under `pull_request_target`.
 
