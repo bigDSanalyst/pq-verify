@@ -17,7 +17,11 @@ produced it says, and nothing on this page.
 - **Not a library written to deceive the audit.** A library audit
   (`--audit-kem`, `--audit-dsa` and the rest) computes its verdict in the
   process that has loaded the library, so a library written to deceive
-  pq-verify can make it report a pass, in the JSON and the SARIF alike.
+  pq-verify can make it report a pass, in the JSON and the SARIF alike, and
+  in the Action's outputs, by writing to the file the runner reads them
+  from, which its environment names. What it writes to its standard output
+  and error reaches the terminal or the CI log as written, workflow commands
+  included: pq-verify filters what it prints, not what a library writes.
   pq-verify does not defend against that, and a container or a VM does not
   either: it protects your machine, not the verdict. Through
   `--audit-harness` the scoring runs in pq-verify's own process, apart from

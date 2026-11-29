@@ -174,9 +174,10 @@ result. Tests in `tests/test_pqverify.py` feed each path such a file.
   outputs after pq-verify has run, which replaces any set this way, unless
   its step stops early, with exit 2, on a configuration error. Those strings
   are now printed with their control characters escaped and `##[` written
-  `##\x5b`, and all of the command line's output passes through a filter
-  that does the same to whatever reaches it anyway and keeps any line from
-  starting with `::`.
+  `##\x5b`, and everything pq-verify prints passes through a filter that
+  does the same to whatever reaches it anyway and keeps any line from
+  starting with `::`. What a library the audit loads writes itself does not
+  ([LIMITS.md](LIMITS.md#what-a-pass-is-about)).
 
 ## Fixed in 2.7.0
 

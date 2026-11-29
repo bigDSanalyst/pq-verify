@@ -18,7 +18,8 @@ inputs:
       (ML-DSA keygen/sign/verify), 'slhdsa' (SLH-DSA keygen/sign/verify), 'hbs'
       (LMS/XMSS through a pqv_hbs adapter), 'fndsa' (FN-DSA, FIPS 206 draft
       track) or 'ntt' (one NTT symbol, the original mode). Leave empty for 'ntt' when
-      `symbol` is set, and for no library audit otherwise.
+      `symbol` is set, and for no library audit otherwise: a `library` with
+      neither is refused (exit 2).
     required: false
     default: ''
   library:
@@ -126,6 +127,14 @@ runs:
         PQV_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
+        # An input with a line break would end the line it is printed on, and
+        # the runner would read the next as a workflow command: pip's hint for
+        # a `git:` requirement it cannot parse prints the input as given.
+        case "$PQV_VERSION" in
+          *$'\n'*|*$'\r'*)
+            echo "::error::the input 'version' holds a line break, which no version needs"
+            exit 2 ;;
+        esac
         python -m pip install --quiet --upgrade pip
         OWN=""
         if [ -z "$PQV_VERSION" ]; then
@@ -164,6 +173,32 @@ runs:
         IN_JSON: ${{ inputs.json-file }}
       run: |
         set +e
+        # An input that holds a line break ends the line it is echoed on, and
+        # the runner reads each line for itself: the next can be a workflow
+        # command in the log (::set-output, ::add-mask) or another output in
+        # $GITHUB_OUTPUT. In the log the runner ends a line at CR as well as
+        # LF. No path, symbol or setting needs either, so neither is accepted.
+        for PAIR in audit:IN_AUDIT library:IN_LIBRARY param-set:IN_PARAM_SET \
+                    symbol:IN_SYMBOL acvp:IN_ACVP slhdsa:IN_SLHDSA \
+                    hybrid-transcript:IN_HYBRID fail-on-finding:IN_FAIL \
+                    sarif-file:IN_SARIF json-file:IN_JSON; do
+          VAR=${PAIR#*:}
+          case "${!VAR}" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::the input '${PAIR%%:*}' holds a line break, which no path, symbol or setting needs"
+              exit 2 ;;
+          esac
+        done
+        # A library with no audit named used to be skipped: the step ran the
+        # NIST suites alone and published verified=true for a library that
+        # nothing had checked.
+        if [ -n "$IN_LIBRARY" ] && [ -z "$IN_AUDIT" ] && [ -z "$IN_SYMBOL" ]; then
+          echo "::error::'library' is set but 'audit' is not: name the audit (kem, dsa, slhdsa, hbs, fndsa, or ntt with 'symbol')"
+          exit 2
+        fi
+        # An input as a workflow command's data, shown as it was given: the
+        # runner reads %25, %0D and %0A in data as %, CR and LF.
+        as_data() { local s=${1//\%/%25}; s=${s//$'\r'/%0D}; printf '%s' "${s//$'\n'/%0A}"; }
         STATUS=0
         GATE=()
         [ "$IN_FAIL" = "false" ] && GATE=(--no-fail)
@@ -180,6 +215,11 @@ runs:
           [ "$IN_ACVP" = "live" ] && ARGS+=(--live)
           [ "$IN_SLHDSA" = "siggen" ] && ARGS+=(--slhdsa-siggen)
           echo "::group::NIST ACVP suites"
+          # Each report is removed before the task that writes it. A report an
+          # earlier step left at its path was read as this run's when
+          # pq-verify stopped before writing its own (an input error, a crash,
+          # a kill): the summary gave its status, and its SARIF was uploaded.
+          rm -f pq-verify-acvp.json
           pq-verify "${ARGS[@]}"; RC=$?
           echo "::endgroup::"
           [ $RC -ne 0 ] && STATUS=$RC
@@ -191,10 +231,11 @@ runs:
         # --- hybrid composition (RFC 10024) ---
         if [ -n "$IN_HYBRID" ]; then
           if [ ! -f "$IN_HYBRID" ]; then
-            echo "::error::hybrid-transcript not found: $IN_HYBRID"
+            echo "::error::hybrid-transcript not found: $(as_data "$IN_HYBRID")"
             exit 2
           fi
           echo "::group::Hybrid composition (RFC 10024)"
+          rm -f pq-verify-hybrid.json
           pq-verify --verify-hybrid "$IN_HYBRID" --json pq-verify-hybrid.json "${GATE[@]}"; RC=$?
           echo "::endgroup::"
           [ $RC -ne 0 ] && STATUS=$RC
@@ -211,7 +252,7 @@ runs:
         FINDINGS=0
         if [ -n "$MODE" ]; then
           if [ ! -f "$IN_LIBRARY" ]; then
-            echo "::error::library not found: '$IN_LIBRARY'"
+            echo "::error::library not found: '$(as_data "$IN_LIBRARY")'"
             exit 2
           fi
           case "$MODE" in
@@ -226,10 +267,11 @@ runs:
             hbs) ARGS=(--audit-hbs "$IN_LIBRARY") ;;
             fndsa) [ -z "$IN_PARAM_SET" ] && { echo "::error::audit 'fndsa' needs 'param-set'"; exit 2; }
                  ARGS=(--audit-fndsa "$IN_LIBRARY" "$IN_PARAM_SET") ;;
-            *)   echo "::error::audit must be kem, dsa, slhdsa, hbs, fndsa or ntt, not '$MODE'"; exit 2 ;;
+            *)   echo "::error::audit must be kem, dsa, slhdsa, hbs, fndsa or ntt, not '$(as_data "$MODE")'"; exit 2 ;;
           esac
           ARGS+=(--sarif "$IN_SARIF" --json "$IN_JSON" "${GATE[@]}")
-          echo "::group::Auditing $IN_LIBRARY ($MODE)"
+          echo "::group::Auditing $(as_data "$IN_LIBRARY") ($MODE)"
+          for f in "$IN_JSON" "$IN_SARIF"; do [ -n "$f" ] && rm -f -- "$f"; done
           pq-verify "${ARGS[@]}"; RC=$?
           echo "::endgroup::"
           [ $RC -ne 0 ] && STATUS=$RC

@@ -14,6 +14,41 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **The Action: a library with no audit named was never audited, and the
+  step said verified.** With `library` set and neither `audit` nor `symbol`,
+  the step ran the NIST suites alone and published `verified=true` for a
+  library nothing had checked. It now stops, with exit 2, and says which
+  input is missing. `symbol` alone still means an NTT audit.
+- **The Action: an input that held a line break reached the runner as a
+  line of its own.** The runner reads each line of a step's log for workflow
+  commands and each line of `$GITHUB_OUTPUT` for outputs, and ends a line at
+  CR as well as LF. A library or transcript path that was not there, or an
+  unknown audit, followed by a line break and
+  `::set-output name=verified::true`, set `verified` to true through the
+  error line that repeated it, on which the step stops with exit 2. A
+  `sarif-file` holding, on lines of their own, `verified=true` and then
+  `x<<verified=false` made a library with findings publish
+  `verified=true`: the Action writes `sarif-file` into `$GITHUB_OUTPUT`,
+  and its own `verified=false`, written after, became the delimiter that
+  ended `x`. A library path could also add an annotation through the line
+  that opens the audit's log group, and pip's hint for a `git:` version it
+  cannot parse repeated `version` as given. Each input is now refused, with
+  exit 2, before anything runs, if it holds a line break, and an input the
+  Action repeats in a workflow command is escaped as the runner's data.
+- **The Action: a report an earlier step left was read as this run's.**
+  When pq-verify stopped before writing its report (an input error, a crash,
+  a kill), the step summary gave the status of whatever report was at that
+  path, from an earlier use of the Action in the job or a file in the
+  checkout, and the upload step sent that SARIF to code scanning. `verified`
+  was not affected: the exit status kept it false. Each report is now
+  removed before the task that writes it.
+- **SECURITY.md said all of the command line's output passes through the
+  filter that keeps vendor text from acting on the terminal or the CI log.**
+  What pq-verify prints does; what a library the audit loads writes to its
+  own standard output and error does not, and reaches the log as written,
+  workflow commands included. In the Action, a library written to deceive
+  can also set the step's outputs, by writing to the file the runner reads
+  them from. SECURITY.md, LIMITS.md and the README now say so.
 - **`artifact.loaded_objects` could pair a mapped object with another
   file's sha256.** Each object an audit mapped is listed with the inode
   `/proc/self/maps` gives and the sha256 of the file at its path, read after
