@@ -14,6 +14,23 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`artifact.loaded_objects` could pair a mapped object with another
+  file's sha256.** Each object an audit mapped is listed with the inode
+  `/proc/self/maps` gives and the sha256 of the file at its path, read after
+  the audit, and nothing checked they were one file. A library renamed over
+  during the audit, with a file left at the name the kernel then gives the
+  mapped one (`<path> (deleted)`), was listed with that file's sha256. An
+  object is now hashed only while its path names the inode that was mapped;
+  otherwise its sha256 is null, as for a file that was removed.
+  `--audit-contained` already checked this.
+- **An interrupt while an audit's child was being stopped left it
+  running.** A child that has reported gets a few seconds to exit by itself.
+  A Ctrl-C then stopped the stopping: the child, and whatever the library
+  had started in its process group, ran on, and two of the audit's
+  descriptors stayed open, for as long as a session that lives on (a
+  notebook's kernel) did. The group is now killed and the descriptors closed
+  whatever interrupts, and the interrupt still propagates. The command line
+  was not affected: when it exits, the child ends its group.
 - **`--audit-harness` and `--audit-contained`: an operating-system error
   ended the audit with a traceback and no report.** An `OSError` or a
   timeout while running, while stopping the harness or worker and its

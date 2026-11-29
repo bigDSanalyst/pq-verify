@@ -118,10 +118,16 @@ def _dyld_images():
         return None
 
 
-def _sha256(path):
+def _sha256(path, inode=None):
+    """The sha256 of the file at `path`, or None if it cannot be read. Given
+    the `inode` that was mapped, None too unless the path still names that
+    file: one replaced since (the kernel's "(deleted)" name can then be
+    another file's) or shadowed by a mount is not the code that ran."""
     h = hashlib.sha256()
     try:
         with open(path, "rb") as fh:
+            if inode is not None and os.fstat(fh.fileno()).st_ino != inode:
+                return None
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 h.update(chunk)
     except OSError:
@@ -134,7 +140,7 @@ def loaded_since(before):
     after = _mapped_objects()
     if after is None or before is None:
         return None
-    return [{"path": p, "inode": after[p], "sha256": _sha256(p)}
+    return [{"path": p, "inode": after[p], "sha256": _sha256(p, after[p])}
             for p in sorted(after) if p not in before]
 
 
@@ -360,23 +366,26 @@ def _stop(proc, exit_fd, wait=0.0):
     """End the audit. A child that has reported gets `wait` seconds to exit by
     itself (it removes its temporary files on the way out); then its whole
     process group -- the child and whatever the library started that is
-    still in it -- is SIGKILLed, and the child is reaped."""
-    if wait:
-        end = time.monotonic() + wait
-        while not _has_exited(proc) and time.monotonic() < end:
-            if exit_fd is not None:
-                _wait_readable(exit_fd, max(0.0, end - time.monotonic()))
-            else:
-                time.sleep(_TICK)
-    if proc.pid is not None and hasattr(os, "killpg"):
-        try:
-            # Until the child is reaped its pid cannot be reused, and no
-            # other group can carry it as an id: this reaches only the child's.
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (ProcessLookupError, PermissionError):
-            pass
-    proc.kill()                   # a child stopped before it led a group of its own
-    proc.join(5)
+    still in it -- is SIGKILLed, and the child is reaped. An interrupt while
+    it waits (Ctrl-C) still kills the group: it used to leave it running."""
+    try:
+        if wait:
+            end = time.monotonic() + wait
+            while not _has_exited(proc) and time.monotonic() < end:
+                if exit_fd is not None:
+                    _wait_readable(exit_fd, max(0.0, end - time.monotonic()))
+                else:
+                    time.sleep(_TICK)
+    finally:
+        if proc.pid is not None and hasattr(os, "killpg"):
+            try:
+                # Until the child is reaped its pid cannot be reused, and no
+                # other group can carry it as an id: this reaches only the child's.
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        proc.kill()               # a child stopped before it led a group of its own
+        proc.join(5)
 
 
 def _signal_name(code):
@@ -456,10 +465,12 @@ def run(module, func, args=(), kwargs=None, timeout=DEFAULT_TIMEOUT):
     try:
         outcome, msg, exited = _await(proc, inbox, exit_fd, timeout)
     finally:
-        _stop(proc, exit_fd, _EXIT_WAIT if outcome == "final" else 0.0)
-        os.close(inbox.wake)
-        if exit_fd is not None:
-            os.close(exit_fd)
+        try:
+            _stop(proc, exit_fd, _EXIT_WAIT if outcome == "final" else 0.0)
+        finally:                  # closed even when stopping is interrupted
+            os.close(inbox.wake)
+            if exit_fd is not None:
+                os.close(exit_fd)
     if outcome == "timeout":
         raise IsolatedFailure(
             "timeout", f"the audit did not finish within {timeout} s "

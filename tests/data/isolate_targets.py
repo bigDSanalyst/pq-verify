@@ -60,6 +60,26 @@ def load(path):
     return path
 
 
+def load_then_replace(path, other):
+    """Load a library, rename another file over its path, and leave a file at
+    the name /proc/self/maps then gives the mapped one: '<path> (deleted)'."""
+    ctypes.CDLL(path)
+    os.rename(other, path)
+    with open(path + " (deleted)", "wb") as fh:
+        fh.write(b"a decoy, not the code that was mapped\n")
+    return path
+
+
+def return_then_linger(pidfile):
+    """Report, then keep the process from exiting: a thread the library
+    started and never stopped, which Python waits for at exit."""
+    import threading
+    with open(pidfile, "w") as fh:
+        fh.write(f"{os.getpid()}")
+    threading.Thread(target=time.sleep, args=(600,)).start()
+    return "returned"
+
+
 def fail_with_errno(code):
     """Stop on an operating-system error, as an audit does when the disk is
     full or a file it reads is missing: an OSError with an errno, which a
