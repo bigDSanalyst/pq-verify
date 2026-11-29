@@ -6516,6 +6516,71 @@ def test_the_loaded_library_is_listed_whatever_its_name_or_path(tmp_path, monkey
         assert os.path.realpath(target) in paths, (str(target), sorted(paths))
 
 
+def test_a_mapped_object_is_hashed_only_while_its_path_names_it(tmp_path, monkeypatch):
+    """artifact.loaded_objects pairs each mapped object's inode with the
+    sha256 of the file at its path, read after the audit. Nothing checked
+    they were one file: a library renamed over, with a file left at the name
+    /proc/self/maps then gives the mapped one ('<path> (deleted)'), was
+    listed with that file's sha256. Its sha256 is now null; a library whose
+    path still names it is hashed as before."""
+    import hashlib, os, shutil, sys
+    from pq_verify.isolate import run
+    if not sys.platform.startswith("linux"):
+        pytest.skip("mapped objects are listed with their inodes on Linux")
+    monkeypatch.syspath_prepend(str(_ISOLATE_TARGETS))
+    so = _stub_kem(tmp_path, None)
+    kept, swapped, other = (tmp_path / n for n in ("libkept.so", "libswapped.so", "other.so"))
+    for p in (kept, swapped, other):
+        shutil.copy(so, p)
+    _, loaded = run("isolate_targets", "load", (str(kept),), timeout=120)
+    row = [o for o in loaded if os.path.realpath(o["path"]) == os.path.realpath(kept)]
+    assert [o["sha256"] for o in row] == [hashlib.sha256(kept.read_bytes()).hexdigest()]
+    _, loaded = run("isolate_targets", "load_then_replace", (str(swapped), str(other)),
+                    timeout=120)
+    rows = [o for o in loaded if "libswapped.so" in o["path"]]
+    assert [o["path"].endswith("libswapped.so (deleted)") for o in rows] == [True], rows
+    assert rows[0]["sha256"] is None, rows        # the decoy's, before
+
+
+def test_an_interrupt_while_the_child_is_stopped_still_ends_it(tmp_path, monkeypatch):
+    """A child that has reported gets a few seconds to exit by itself. A
+    Ctrl-C in those seconds stopped the stopping: the child, and what the
+    library had started, ran on, and the audit's two descriptors stayed
+    open, in a session that lives on (a notebook's kernel). The group is now
+    killed and the descriptors closed, and the interrupt still propagates."""
+    import os, time
+    from pq_verify import isolate
+    monkeypatch.syspath_prepend(str(_ISOLATE_TARGETS))
+    fd_dir = "/proc/self/fd" if os.path.isdir("/proc/self/fd") else "/dev/fd"
+    isolate.run("os", "getpid", timeout=120)      # what the first spawn opens for good
+    real_stop, real_exited = isolate._stop, isolate._has_exited
+    stopping = []
+
+    def stop(*a, **kw):
+        stopping.append(True)
+        return real_stop(*a, **kw)
+
+    def exited(proc):
+        if stopping:
+            raise KeyboardInterrupt               # Ctrl-C while the child gets time to exit
+        return real_exited(proc)
+    monkeypatch.setattr(isolate, "_stop", stop)
+    monkeypatch.setattr(isolate, "_has_exited", exited)
+    pidfile = tmp_path / "pids"
+    before = len(os.listdir(fd_dir))
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            isolate.run("isolate_targets", "return_then_linger", (str(pidfile),), timeout=120)
+        assert stopping and _listed_pids(pidfile)
+        assert all(_gone(p, within=5) for p in _listed_pids(pidfile))
+        end = time.monotonic() + 5                # the reading thread closes its end on EOF
+        while len(os.listdir(fd_dir)) > before and time.monotonic() < end:
+            time.sleep(0.1)
+        assert len(os.listdir(fd_dir)) <= before
+    finally:
+        _kill_listed(pidfile)
+
+
 _SELF_CHANGING_KEM = r"""
 #define _GNU_SOURCE
 #include <dlfcn.h>
