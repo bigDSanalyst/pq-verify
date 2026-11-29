@@ -8,7 +8,8 @@ writes nothing but a scratch directory; only `--apply` changes the repository.
   python3 tools/doctor.py                  the pinned bundle, offline
   python3 tools/doctor.py --candidate      fetch what NIST changed and test it
   python3 tools/doctor.py --candidate-dir D   the same, from files already on disk
-  python3 tools/doctor.py --candidate --apply   re-pin, only if nothing BLOCKs
+  python3 tools/doctor.py --candidate --apply   re-pin, unless a check refuses it
+                                           (--help lists them, under --apply)
 
 WHAT IT MAY AND MAY NOT DO
   It computes; it does not advise. Every line is derived from the bundle, the
@@ -55,17 +56,26 @@ import check_vectors as W                                     # noqa: E402
 from pq_verify.core import _VECTOR_BUNDLES, _bundle_name      # noqa: E402
 
 OK, DECIDE, WARN, BLOCK = "ok", "DECIDE", "WARN", "BLOCK"
-PINNED_SIDE = ("manifest", "watched", "keycheck:pinned", "references", "upstream",
+# BLOCKs that do not refuse --apply: the pinned bundle's key lengths, which
+# re-pinning NIST's corrected files is how they are repaired, and checks of
+# what a re-pin does not touch (the other bundles, the reference
+# implementations' edge cases). A manifest that does not describe the bundle,
+# or a bundle that is not the set of files the watcher tracks, refuses it: a
+# re-pin repairs neither, and --apply used to rewrite the bundle past them.
+PINNED_SIDE = ("keycheck:pinned", "references", "upstream",
                "edge:manifest", "references:edge", "hbs:manifest",
                "fndsa:manifest", "mceliece:manifest", "hqc:manifest")
 STABLE_DAYS = 14          # NIST has reverted files within a day; wait this long
 REFERENCES = ("kyber-py", "dilithium-py", "slh-dsa")
-SUITES = {                # the runner for each vector directory prefix
-    "ML-KEM": "pqverify_acvp",
-    "ML-DSA": "pqverify_mldsa_acvp",
-    "SLH-DSA": "pqverify_slhdsa_acvp",
-    "LMS": "pqverify_lms_acvp",
+SUITES = {                # the runner for each vector directory prefix: module, function
+    "ML-KEM": ("pq_verify.core", "pqverify_acvp"),
+    "ML-DSA": ("pq_verify.core", "pqverify_mldsa_acvp"),
+    "SLH-DSA": ("pq_verify.core", "pqverify_slhdsa_acvp"),
+    "LMS": ("pq_verify.hbs_suite", "pqverify_lms_acvp"),
 }
+# A candidate file that does not have the form the checks read stops them with
+# one of these; it is reported (BLOCK), not raised.
+_MALFORMED = (AttributeError, IndexError, KeyError, TypeError, ValueError)
 SUITE_SIGGEN = {"SLH-DSA": "SLH-DSA-sigGen-"}   # opt-in groups a re-pin must run
 
 
@@ -173,13 +183,50 @@ def check_manifest(bundle, manifest):
 
 
 def check_watched(bundle):
+    """The bundle must be the files the watcher tracks, no more and no fewer:
+    one it does not track can change upstream with nobody told, and one it
+    tracks that is not bundled is a file no suite reads. With neither archive
+    there, the manifest check has nothing to compare and used to pass."""
     unwatched = sorted(set(bundle) - set(tracked()))
-    if not unwatched:
-        return Check("watched", OK, "every bundled file is tracked by the watcher")
-    return Check("watched", BLOCK,
-                 f"{len(unwatched)} bundled file(s) the watcher never checks",
-                 ", ".join(unwatched) + " can change upstream with nobody told.",
-                 "add them to TARGETS in tools/check_vectors.py")
+    unbundled = sorted(set(tracked()) - set(bundle))
+    if not unwatched and not unbundled:
+        return Check("watched", OK,
+                     f"the bundle holds the {len(bundle)} files the watcher tracks, and no other")
+    if unwatched and not unbundled:
+        return Check("watched", BLOCK,
+                     f"{len(unwatched)} bundled file(s) the watcher never checks",
+                     ", ".join(unwatched) + " can change upstream with nobody told.",
+                     "add them to TARGETS in tools/check_vectors.py")
+    heads, why = [], []
+    if unbundled:
+        heads.append(f"{len(unbundled)} file(s) the watcher tracks are not in the bundle"
+                     + (" (no bundle was found)" if not bundle else ""))
+        why.append(", ".join(unbundled) + ": no suite reads them, and a run says "
+                   "nothing of it")
+    if unwatched:
+        heads.append(f"{len(unwatched)} bundled file(s) the watcher never checks")
+        why.append(", ".join(unwatched) + " can change upstream with nobody told")
+    return Check("watched", BLOCK, "; ".join(heads), ". ".join(why) + ".",
+                 "restore the archives from git (git checkout -- pq_verify/vectors); "
+                 "a file added to TARGETS is pinned by hand, with its MANIFEST.json entry")
+
+
+def check_parse(bundle):
+    """Verbatim entries are NIST's text, kept as given, and the suites parse
+    it. A digest that matches says the bytes are the pinned ones, not that
+    they parse: one that does not stops every suite that reads it."""
+    bad = []
+    for name, v in sorted(bundle.items()):
+        if isinstance(v, str):
+            try:
+                json.loads(v)
+            except ValueError as e:
+                bad.append(f"{name} ({e})")
+    if not bad:
+        return Check("parse:pinned", OK, "every bundled file is valid JSON")
+    return Check("parse:pinned", BLOCK, f"{len(bad)} bundled file(s) are not valid JSON",
+                 "; ".join(bad) + ". The suites that read them stop on them.",
+                 "restore the archive from git (git checkout -- pq_verify/vectors)")
 
 
 def keycheck_problems(files):
@@ -222,16 +269,18 @@ def check_keycheck(files, label):
 
 
 def reference_pins(repo):
-    """{dist: version} from constraints-reference.txt, the versions CI pins."""
-    pins = {}
+    """{dist: version} from constraints-reference.txt, the versions CI pins,
+    or None if the file cannot be read."""
     try:
-        for line in (Path(repo) / "constraints-reference.txt").read_text().splitlines():
-            line = line.split("#", 1)[0].strip()
-            if "==" in line:
-                name, ver = line.split("==", 1)
-                pins[name.strip().lower()] = ver.strip()
-    except OSError:
-        pass
+        text = (Path(repo) / "constraints-reference.txt").read_text()
+    except (OSError, UnicodeDecodeError):
+        return None
+    pins = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if "==" in line:
+            name, ver = line.split("==", 1)
+            pins[name.strip().lower()] = ver.strip()
     return pins
 
 
@@ -249,10 +298,12 @@ def check_references(repo=REPO):
     vers = ", ".join(f"{k} {v}" for k, v in have.items())
     pins = reference_pins(repo)
     drift = [f"{k} {v} (CI pins {pins[k]})" for k, v in have.items()
-             if k in pins and pins[k] != v]
-    if not missing and not drift:
-        return Check("references", OK, f"reference implementations: {vers}"
-                     + (" (as CI pins)" if pins else "")), have
+             if pins and k in pins and pins[k] != v]
+    # Without the pins, drift cannot be seen: an unreadable file, or one that
+    # pins nothing for a reference, used to give ok.
+    unpinned = [] if pins is None else sorted(k for k in have if k not in pins)
+    if not missing and not drift and pins is not None and not unpinned:
+        return Check("references", OK, f"reference implementations: {vers} (as CI pins)"), have
     # Report every problem at once: a missing library must not hide that the
     # ones present differ from CI (it did, in the first version of this check).
     heads, why = [], []
@@ -264,6 +315,12 @@ def check_references(repo=REPO):
         heads.append(f"missing reference implementation(s): {', '.join(missing)}")
         why.append("suites that need them cannot run, so a candidate cannot be "
                    "shown to pass them")
+    if pins is None:
+        heads.append("constraints-reference.txt could not be read")
+        why.append("so whether these are the versions CI runs is not known")
+    elif unpinned:
+        heads.append(f"constraints-reference.txt pins no version of {', '.join(unpinned)}")
+        why.append("so whether CI runs the same version is not known")
     return Check("references", WARN, "; ".join(heads),
                  "; ".join(why) + (f". Present: {vers}" if vers else ""),
                  "pip install -c constraints-reference.txt "
@@ -465,23 +522,29 @@ def nist_commit(name):
 
 
 def run_suites(vector_dir, prefixes, opts=None):
-    """{prefix: (passed, total, {group: (p, t)})} for each suite, or an error
-    string. Output is swallowed; the doctor reports, the suites do not."""
-    from pq_verify import core
+    """{prefix: {passed, total, groups, verified, missing, skipped}} for each
+    suite, or an error string. `verified`, `missing` (groups of the pinned
+    bundle the vectors lacked) and `skipped` are the suite's own verdict,
+    which passed == total alone does not give. Output is swallowed; the doctor
+    reports, the suites do not."""
+    import importlib
     out = {}
     for pre in prefixes:
-        fn = getattr(core, SUITES[pre])
-        try:
+        try:                       # the runner too: LMS's used to be looked up where it is not
+            module, name = SUITES[pre]
+            fn = getattr(importlib.import_module(module), name)
             with contextlib.redirect_stdout(io.StringIO()):
                 r = fn(vector_dir=str(vector_dir), **(opts or {}).get(pre, {}))
+            if r is None:
+                out[pre] = "could not run (reference implementation missing)"
+                continue
+            out[pre] = {"passed": r["passed"], "total": r["total"],
+                        "groups": {k: tuple(v) for k, v in (r.get("detail") or {}).items()},
+                        "verified": bool(r.get("verified")),
+                        "missing": sorted(str(g) for g in r.get("missing") or ()),
+                        "skipped": r.get("skipped") or 0}
         except Exception as e:                       # a malformed file, typically
             out[pre] = f"{type(e).__name__}: {e}"
-            continue
-        if r is None:
-            out[pre] = "could not run (reference implementation missing)"
-            continue
-        out[pre] = (r["passed"], r["total"],
-                    {k: tuple(v) for k, v in (r.get("detail") or {}).items()})
     return out
 
 
@@ -507,6 +570,12 @@ def lengthonly_control(files):
     return by_length, total
 
 
+def _malformed_check(name, exc):
+    return Check(f"form:{name}", BLOCK, f"{name} is not in the form NIST publishes",
+                 f"{type(exc).__name__}: {exc}",
+                 "do not pin; compare it with the pinned file (NIST may be mid-publish)")
+
+
 def review_candidate(bundle, manifest, history, cand_dir, have_refs):
     """Checks for a candidate: NIST's current files layered over the bundle."""
     checks = []
@@ -527,10 +596,14 @@ def review_candidate(bundle, manifest, history, cand_dir, have_refs):
     # Structure: what changed, per file.
     lines = []
     for name, raw in changed.items():
-        old = W.fingerprint(raw_of(bundle[name]))
-        new = W.fingerprint(raw)
-        old["sha256"] = manifest[name]["sha256"]
-        lines += W.describe_change(name, old, new, {})
+        try:
+            old = W.fingerprint(raw_of(bundle[name])) if name in bundle else None
+            if old:
+                old["sha256"] = manifest[name]["sha256"]
+            lines += W.describe_change(name, old, W.fingerprint(raw), {})
+        except _MALFORMED as e:
+            checks.append(_malformed_check(name, e))
+            return checks, changed, None
     checks.append(Check("candidate", DECIDE,
                         f"{len(changed)} file(s) differ from the pinned bundle",
                         " | ".join(l.strip() for l in lines)))
@@ -559,7 +632,25 @@ def review_candidate(bundle, manifest, history, cand_dir, have_refs):
                     return checks, changed, None
             else:
                 p.write_bytes(raw_of(doc))
-                cand_files[name] = doc_of(doc)
+                try:
+                    cand_files[name] = doc_of(doc)
+                except ValueError as e:              # a pinned verbatim file (parse:pinned)
+                    checks.append(Check(f"parse:{name}", BLOCK,
+                                        f"the pinned {name} is not valid JSON", str(e),
+                                        "restore the archive from git "
+                                        "(git checkout -- pq_verify/vectors)"))
+                    return checks, changed, None
+
+        # Each file in the form the checks below read: a field missing from a
+        # test, or a list where a group should be, stopped the doctor with a
+        # traceback instead of naming the file.
+        for name, doc in cand_files.items():
+            try:
+                keycheck_problems({name: doc})
+                lengthonly_control({name: doc})
+            except _MALFORMED as e:
+                checks.append(_malformed_check(name, e))
+                return checks, changed, None
 
         checks.append(check_keycheck(cand_files, "candidate"))
 
@@ -594,20 +685,35 @@ def review_candidate(bundle, manifest, history, cand_dir, have_refs):
                                     'pip install "pq-verify[full]"' if st == WARN
                                     else "do not pin until it parses and runs"))
                 continue
-            p, t, groups = b
-            was = f"{a[0]}/{a[1]}" if isinstance(a, tuple) else "n/a"
-            if p == t:
+            p, t, groups = b["passed"], b["total"], b["groups"]
+            was = f"{a['passed']}/{a['total']}" if isinstance(a, dict) else "n/a"
+            # Groups the pinned bundle has and the candidate lacks: the suite
+            # scored the rest in full, and the gate used to read that as a pass.
+            lost = sorted(set(b["missing"]) - set(a["missing"])) if isinstance(a, dict) else []
+            if p == t and t > 0 and b["verified"] and not lost:
                 checks.append(Check(key, OK, f"{pre}: candidate {p}/{t} "
                                              f"(pinned {was})"))
-            else:
-                bad = [f"{g} {v[0]}/{v[1]}" for g, v in groups.items() if v[0] != v[1]]
-                checks.append(Check(
-                    key, BLOCK, f"{pre}: candidate {p}/{t} (pinned {was})",
-                    "failing: " + ", ".join(bad) + ". Either the reference "
-                    "implementation or NIST's new answers are wrong; pinning "
-                    "would ship a red suite.",
-                    "compare the failing tcIds against NIST's commit message "
-                    "before deciding"))
+                continue
+            why = []
+            bad = [f"{g} {v[0]}/{v[1]}" for g, v in groups.items() if v[0] != v[1]]
+            if bad:
+                why.append("Failing: " + ", ".join(bad) + ". Either the reference "
+                           "implementation or NIST's new answers are wrong; pinning "
+                           "would ship a red suite.")
+            if t == 0:
+                why.append("It ran no vectors: the suite does not read the candidate's files.")
+            if lost:
+                why.append(f"The candidate lacks {len(lost)} group(s) the pinned bundle has: "
+                           + ", ".join(lost) + "; pinning would drop them from every run.")
+            if b["skipped"]:
+                why.append(f"{b['skipped']} test(s) the suite could not run.")
+            if not why:
+                why.append("The suite did not verify it.")
+            checks.append(Check(
+                key, BLOCK, f"{pre}: candidate {p}/{t} (pinned {was})"
+                            + (f", {len(lost)} group(s) gone" if lost else ""),
+                " ".join(why),
+                "compare the candidate against NIST's commit message before deciding"))
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -699,7 +805,7 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
     baseline = load_json(P["baseline"], {})
     history = load_json(P["history"], {})
 
-    checks = [check_manifest(bundle, manifest), check_watched(bundle),
+    checks = [check_manifest(bundle, manifest), check_parse(bundle), check_watched(bundle),
               check_keycheck(bundle, "pinned")]
     ref_check, refs = check_references(repo)
     checks.append(ref_check)
@@ -743,16 +849,25 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
                 Check("provenance", OK, "NIST commit recorded for every changed file")]
 
     if apply:
-        # Only the candidate can make a re-pin unsafe. A BLOCK on the pinned
-        # side (a malformed bundle, an incomplete manifest) is what a re-pin
-        # repairs, so it does not refuse; the result is re-checked below.
+        # Any BLOCK refuses the re-pin but those in PINNED_SIDE, which a re-pin
+        # repairs or does not touch; the result is re-checked below. A
+        # candidate no suite has shown to pass refuses it too: a suite that
+        # could not run (a reference implementation missing) only warned, and
+        # --apply used to re-pin a file nothing had run.
         blocked = [c for c in checks if c.status == BLOCK and c.key not in PINNED_SIDE]
+        unrun = [c for c in checks if c.key.startswith("suite:") and c.status != OK]
+        ran = {c.key[len("suite:"):] for c in checks
+               if c.key.startswith("suite:") and c.status == OK}
+        uncovered = sorted(n for n in changed if not any(n.startswith(p + "-") for p in ran))
         unproven = [c for c in checks if c.key == "provenance" and c.status != OK]
         waiting = [c for c in checks if c.key == "stable" and c.status != OK]
+        why = blocked or unrun or ([Check("suite", BLOCK, "no suite ran on "
+                                          + ", ".join(uncovered),
+                                          fix="add its suite to SUITES in tools/doctor.py")]
+                                   if uncovered else []) or unproven or waiting
         if not changed:
             checks.append(Check("apply", WARN, "--apply: nothing to pin"))
-        elif blocked or unproven or waiting:
-            why = blocked or unproven or waiting
+        elif why:
             checks.append(Check("apply", BLOCK, "--apply refused: " + why[0].headline,
                                 "the bundle was not changed", why[0].fix))
         else:
@@ -808,9 +923,13 @@ def main(argv=None):
     ap.add_argument("--candidate-dir", metavar="DIR",
                     help="test NIST files already on disk (DIR/<suite>/<file>.json)")
     ap.add_argument("--apply", action="store_true",
-                    help="re-pin the candidate; refused while anything BLOCKs, a "
-                         "change is younger than %d days, or its NIST commit is "
-                         "unknown" % STABLE_DAYS)
+                    help="re-pin the candidate; refused while anything BLOCKs but "
+                         "the pinned bundle's key lengths (which a re-pin repairs) "
+                         "or a check of what a re-pin does not touch (the other "
+                         "bundles' manifests, the references' edge cases); while a "
+                         "suite has not passed the candidate in full; while a "
+                         "change is younger than %d days; or while its NIST commit "
+                         "is unknown" % STABLE_DAYS)
     ap.add_argument("--commit", action="append", default=[], metavar="FILE=SHA",
                     help="NIST commit for a changed file, when the API is unreachable")
     ap.add_argument("--fast", action="store_true",

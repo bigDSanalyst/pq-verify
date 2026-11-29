@@ -4101,6 +4101,7 @@ def _doctor_repo(tmp_path, history=None):
         shutil.copy(root / "pq_verify" / "vectors" / f, repo / "pq_verify" / "vectors" / f)
     shutil.copy(root / "tools" / "vector_state" / "baseline.json",
                 repo / "tools" / "vector_state" / "baseline.json")
+    shutil.copy(root / "constraints-reference.txt", repo / "constraints-reference.txt")
     (repo / "tools" / "vector_state" / "history.json").write_text(
         json.dumps(history or {}))
     return repo
@@ -4211,6 +4212,267 @@ def test_doctor_waits_then_pins_a_sound_change(tmp_path):
     assert entry["nist_commit"] == "abc1234"
     assert entry["sha256"] == hashlib.sha256(
         (cand / "ML-KEM-encapDecap-FIPS203/prompt.json").read_bytes()).hexdigest()
+
+
+_ENCAPDECAP = [f"ML-KEM-encapDecap-FIPS203/{f}"
+               for f in ("prompt.json", "expectedResults.json", "internalProjection.json")]
+
+
+def _doctor_held(cand, names=_ENCAPDECAP):
+    """Watcher history in which each candidate file has held for years."""
+    import hashlib
+    return {n: {hashlib.sha256((cand / n).read_bytes()).hexdigest():
+                {"first_seen": "2020-01-01", "count": 9}} for n in names}
+
+
+def _doctor_apply_args(cand, names=_ENCAPDECAP):
+    return ["--candidate-dir", str(cand), "--apply", "--fast",
+            *[a for n in names for a in ("--commit", f"{n}=abc1234")]]
+
+
+def _doctor_pinned(repo):
+    """The bytes --apply would rewrite: every archive and the manifest."""
+    v = repo / "pq_verify" / "vectors"
+    return {p.name: p.read_bytes() for p in sorted(v.iterdir()) if p.is_file()}
+
+
+def _doctor_cut_verbatim(repo, k="SLH-DSA-sigGen-FIPS205/expectedResults.json"):
+    """A verbatim entry cut in half, with the manifest describing the cut
+    bytes: the digest matches and the text is not JSON."""
+    import gzip, hashlib, json
+    D, _ = _doctor()
+    arc = repo / "pq_verify" / "vectors" / "slhdsa_sig_vectors.json.gz"
+    with gzip.open(arc, "rt") as fh:
+        entries = json.load(fh)
+    entries[k] = entries[k][: len(entries[k]) // 2]
+    D.write_bundle(arc, entries, verbatim=True)
+    mpath = repo / "pq_verify" / "vectors" / "MANIFEST.json"
+    m = json.loads(mpath.read_text())
+    m[k].update(sha256=hashlib.sha256(entries[k].encode()).hexdigest(),
+                bytes=len(entries[k].encode()))
+    mpath.write_text(json.dumps(m, indent=2))
+    return k
+
+
+def test_doctor_blocks_a_pinned_file_that_is_not_json(tmp_path):
+    """The manifest check compares a verbatim entry's digest, which says the
+    bytes are the pinned ones, not that they parse: a file cut in half, with
+    the manifest describing it, gave ok."""
+    repo = _doctor_repo(tmp_path)
+    k = _doctor_cut_verbatim(repo)
+    code, doc, st = _doctor_run(repo, "--fast")
+    assert code == 1 and st["manifest"] == "ok", st
+    assert st["parse:pinned"] == "BLOCK", st
+    assert k in next(c for c in doc["checks"] if c["check"] == "parse:pinned")["detail"]
+
+
+@pytest.mark.parametrize("case", ["pinned-not-json", "test-without-testPassed",
+                                  "top-level-list"])
+def test_doctor_names_a_file_it_cannot_read(tmp_path, case):
+    """A file the candidate review could not read stopped the doctor with a
+    traceback, 'could not run' and exit 2: a pinned verbatim entry that is
+    not JSON, a test missing a field the checks read, a document that is not
+    an object. Each is now a BLOCK naming the file, and --apply refuses."""
+    import json
+    repo = _doctor_repo(tmp_path)
+    if case == "pinned-not-json":
+        bad = _doctor_cut_verbatim(repo)
+        cand = _doctor_candidate(tmp_path, lambda doc: None)
+        key = f"parse:{bad}"
+    elif case == "test-without-testPassed":
+        def drop(doc):
+            for g in doc["testGroups"]:
+                if g.get("function") == "encapsulationKeyCheck":
+                    g["tests"][0].pop("testPassed", None)
+        cand = _doctor_candidate(tmp_path, drop)
+        key = "form:ML-KEM-encapDecap-FIPS203/internalProjection.json"
+    else:
+        cand = _doctor_candidate(tmp_path, lambda doc: None)
+        (cand / _ENCAPDECAP[0]).write_text(json.dumps([{"testGroups": []}]))
+        key = f"form:{_ENCAPDECAP[0]}"
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))
+    assert code == 1 and st.get(key) == "BLOCK", (key, st)
+    assert st["apply"] == "BLOCK" and _doctor_pinned(repo) == before
+
+
+@pytest.mark.parametrize("case", ["watched", "manifest"])
+def test_doctor_apply_refuses_past_a_block_a_repin_cannot_repair(tmp_path, case):
+    """--apply let a BLOCK on the pinned side through, on the ground that a
+    re-pin repairs it, and rewrote the bundle: a bundled file the watcher
+    never fetches, or one missing from MANIFEST.json. A re-pin repairs
+    neither: candidates are fetched from the watcher's list, and reviewed from
+    the manifest's. Both now refuse it."""
+    import gzip, hashlib, json
+    D, _ = _doctor()
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    repo = _doctor_repo(tmp_path, _doctor_held(cand))
+    v = repo / "pq_verify" / "vectors"
+    m = json.loads((v / "MANIFEST.json").read_text())
+    if case == "watched":
+        with gzip.open(v / "acvp_vectors.json.gz", "rt") as fh:
+            entries = json.load(fh)
+        extra = "ML-KEM-keyGen-FIPS203/unwatched.json"
+        entries[extra] = entries["ML-KEM-keyGen-FIPS203/prompt.json"]
+        D.write_bundle(v / "acvp_vectors.json.gz", entries, verbatim=False)
+        raw = json.dumps(entries[extra]).encode()
+        m[extra] = {"bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                    "nist_commit": "0000000"}
+    else:
+        del m["ML-DSA-keyGen-FIPS204/expectedResults.json"]
+    (v / "MANIFEST.json").write_text(json.dumps(m, indent=2))
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))
+    assert st[case] == "BLOCK", st
+    assert st["apply"] == "BLOCK", st
+    assert _doctor_pinned(repo) == before
+
+
+def test_doctor_apply_still_repairs_the_pinned_key_lengths(tmp_path):
+    """What the doctor exists for: a pinned bundle with NIST c924096's
+    over-length invalid keys, and NIST's corrected files as the candidate.
+    That BLOCK does not refuse --apply, which repairs it."""
+    import gzip, json
+    pytest.importorskip("kyber_py")
+    D, _ = _doctor()
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    repo = _doctor_repo(tmp_path, _doctor_held(cand))
+    arc = repo / "pq_verify" / "vectors" / "acvp_vectors.json.gz"
+    with gzip.open(arc, "rt") as fh:
+        entries = json.load(fh)
+    for n in _ENCAPDECAP:
+        for g in entries[n]["testGroups"]:
+            if g.get("function") == "encapsulationKeyCheck":
+                for t in g["tests"]:
+                    if "ek" in t and t.get("testPassed") is False:
+                        t["ek"] += "00" * 416
+    D.write_bundle(arc, entries, verbatim=False)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))
+    assert st["keycheck:pinned"] == "BLOCK" and st["apply"] == "ok", doc["next"]
+    assert st["after:keycheck:re-pinned"] == "ok"
+
+
+def test_doctor_apply_refuses_a_candidate_no_suite_ran(tmp_path, monkeypatch):
+    """A suite that could not run (its reference implementation missing) was
+    a WARN, and --apply re-pinned past it: a file with a wrong answer, which
+    the references catch at 239/240, was pinned with no suite run on it."""
+    from pq_verify import core
+    monkeypatch.setattr(core, "pqverify_acvp", lambda **kw: None)   # kyber-py absent
+    def wrong_answer(doc):
+        for g in doc["testGroups"]:
+            if g.get("function") == "encapsulation":
+                t = g["tests"][0]
+                if "k" in t:
+                    t["k"] = ("00" if t["k"][:2] != "00" else "11") + t["k"][2:]
+                    return
+    cand = _doctor_candidate(tmp_path, wrong_answer)
+    repo = _doctor_repo(tmp_path, _doctor_held(cand))
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))
+    assert st["suite:ML-KEM"] == "WARN", st
+    assert st["apply"] == "BLOCK" and code == 1, st
+    assert _doctor_pinned(repo) == before
+
+
+@pytest.mark.parametrize("result,said", [
+    ({"passed": 0, "total": 0, "verified": False}, "ran no vectors"),
+    ({"passed": 210, "total": 210, "verified": False, "skipped": 30}, "could not run"),
+    ({"passed": 210, "total": 210, "verified": True,
+      "missing": ["decapsulationKeyCheck/ML-KEM-768"]}, "group(s) the pinned bundle has"),
+])
+def test_doctor_blocks_a_candidate_its_suite_did_not_verify(tmp_path, monkeypatch,
+                                                            result, said):
+    """The gate read passed == total as a pass. A suite that ran no vectors,
+    or could not run some, or ran a candidate lacking a group the pinned
+    bundle has, scores itself so and says it did not verify; the doctor
+    read it as ok and --apply re-pinned it."""
+    import pathlib
+    from pq_verify import core
+    def suite(vector_dir=None, **kw):
+        if pathlib.Path(vector_dir).name == "pinned":
+            return {"passed": 240, "total": 240, "verified": True, "missing": [],
+                    "skipped": 0, "detail": {}}
+        return {"missing": [], "skipped": 0, "detail": {}, **result}
+    monkeypatch.setattr(core, "pqverify_acvp", suite)
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    repo = _doctor_repo(tmp_path, _doctor_held(cand))
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))
+    c = next(c for c in doc["checks"] if c["check"] == "suite:ML-KEM")
+    assert c["status"] == "BLOCK" and said in c["detail"], c
+    assert st["apply"] == "BLOCK" and _doctor_pinned(repo) == before
+
+
+def test_doctor_blocks_a_candidate_that_drops_a_group(tmp_path):
+    """NIST's encapDecap files without their decapsulation key checks, 30
+    tests: the ML-KEM suite scores the rest 210/210 and lists the groups the
+    candidate lacks. The doctor said ok and --apply re-pinned it."""
+    pytest.importorskip("kyber_py")
+    def drop(doc):
+        doc["testGroups"] = [g for g in doc["testGroups"]
+                             if g.get("function") != "decapsulationKeyCheck"
+                             and g.get("tgId") not in (7, 9, 11)]
+    cand = _doctor_candidate(tmp_path, drop)
+    repo = _doctor_repo(tmp_path, _doctor_held(cand))
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))
+    c = next(c for c in doc["checks"] if c["check"] == "suite:ML-KEM")
+    assert c["status"] == "BLOCK" and "210/210 (pinned 240/240)" in c["headline"], c
+    assert "group(s) gone" in c["headline"], c
+    assert st["apply"] == "BLOCK" and _doctor_pinned(repo) == before
+
+
+def test_doctor_blocks_an_empty_bundle(tmp_path):
+    """With neither ACVP archive and no MANIFEST.json there, every check had
+    nothing to compare: 'covers all 0 bundled files', exit 0. The bundle
+    must be the files the watcher tracks."""
+    repo = _doctor_repo(tmp_path)
+    for f in ("acvp_vectors.json.gz", "slhdsa_sig_vectors.json.gz", "MANIFEST.json"):
+        (repo / "pq_verify" / "vectors" / f).unlink()
+    code, doc, st = _doctor_run(repo, "--fast")
+    assert code == 1 and st["watched"] == "BLOCK", st
+    c = next(c for c in doc["checks"] if c["check"] == "watched")
+    assert "no bundle was found" in c["headline"], c
+
+
+@pytest.mark.parametrize("pins", ["absent", "unreadable", "partial"])
+def test_doctor_warns_when_it_cannot_compare_with_ci(tmp_path, pins):
+    """With constraints-reference.txt absent or unreadable, the references
+    could not be compared with CI's and the check said ok. Likewise for a
+    reference the file pins no version of."""
+    mod, _ = _doctor()
+    f = tmp_path / "constraints-reference.txt"
+    if pins == "unreadable":
+        f.mkdir()
+    elif pins == "partial":
+        f.write_text("kyber-py==1.2.0\n")
+    check, have = mod.check_references(tmp_path)
+    if pins == "partial":
+        others = sorted(set(have) - {"kyber-py"})
+        if not others:
+            pytest.skip("no reference but kyber-py is installed")
+        assert check.status == "WARN" and "pins no version of" in check.headline, check.headline
+        assert all(o in check.headline for o in others), check.headline
+    else:
+        assert check.status == "WARN", check.headline
+        assert "constraints-reference.txt could not be read" in check.headline, check.headline
+
+
+def test_doctor_runs_the_lms_suite_on_an_lms_candidate(tmp_path):
+    """The LMS runner was looked up in pq_verify.core, which does not have it,
+    outside the try that reports a suite's failure: any changed LMS file
+    stopped the doctor with AttributeError, exit 2."""
+    import gzip, json
+    _, root = _doctor()
+    with gzip.open(root / "pq_verify" / "vectors" / "acvp_vectors.json.gz", "rt") as fh:
+        bundle = json.load(fh)
+    n = "LMS-sigVer-1.0/expectedResults.json"
+    p = tmp_path / "cand" / n
+    p.parent.mkdir(parents=True)
+    p.write_text(json.dumps(bundle[n], indent=1))          # new bytes, same content
+    code, doc, st = _doctor_run(_doctor_repo(tmp_path), "--candidate-dir",
+                                str(tmp_path / "cand"), "--fast")
+    assert st["suite:LMS"] == "ok", st
 
 
 # ----------------------------------------------------------------------

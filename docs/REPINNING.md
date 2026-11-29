@@ -29,8 +29,9 @@ runs, against pinned and candidate side by side:
 |---|---|
 | `keycheck:candidate` | a key-check key does not have its FIPS 203 length |
 | `control` | a length-only checker is **not** fooled by every invalid key — i.e. some invalid key is rejected on length alone and tests nothing |
-| `suite:ML-KEM` / `ML-DSA` / `SLH-DSA` | the reference implementations do not pass the candidate in full |
+| `suite:ML-KEM` / `ML-DSA` / `SLH-DSA` / `LMS` | the references do not pass the candidate in full: every vector, none the suite could not run, and no group the pinned bundle has gone missing |
 | `parse:<file>` | a file is not valid JSON (NIST mid-publish) |
+| `form:<file>` | a file is not in the form NIST publishes: a field the checks read is missing, or a group is not an object |
 | `stable` | a change is younger than 14 days (NIST has reverted within a day) |
 | `provenance` | the NIST commit behind a file cannot be named |
 
@@ -41,6 +42,7 @@ runs, against pinned and candidate side by side:
 | any `BLOCK` | the candidate is wrong, or cannot be shown right | do not pin; if NIST's files are malformed, report it at `usnistgov/ACVP-Server` |
 | `DECIDE stable` | sound so far, but recent | wait; re-run after the date it names |
 | `WARN provenance` | the GitHub API was unreachable | find the commit (the doctor prints the `git log` command) and pass `--commit FILE=SHA` |
+| `WARN suite:<name>` | a reference implementation is not installed, so that suite did not run | `pip install -c constraints-reference.txt kyber-py dilithium-py slh-dsa`; `--apply` refuses until the suite has passed |
 | all `ok` | safe to pin | step 4 |
 
 A suite failing on the candidate is a finding, not noise: either NIST's new
@@ -53,8 +55,14 @@ against NIST's commit message before deciding which.
 python3 tools/doctor.py --candidate --apply
 ```
 
-`--apply` is refused while anything on the candidate side BLOCKs, while any
-change is under 14 days old, or while a NIST commit is unknown. It rewrites the
+`--apply` is refused while anything BLOCKs, but for the pinned bundle's key
+lengths, which the re-pin repairs, and checks of what a re-pin does not touch
+(the other bundles' manifests, the references' edge cases). It is refused while
+a suite has not passed the candidate in full, a suite that could not run
+included; while any change is under 14 days old; and while a NIST commit is
+unknown. A manifest that does not describe the bundle, or a bundle that is not
+the files the watcher tracks, refuses it too: a re-pin repairs neither, so
+restore the archives from git first. It rewrites the
 bundle and `MANIFEST.json` (with each file's `nist_commit`) deterministically —
 the same inputs always produce byte-identical files — and then re-checks what
 it wrote, from disk.
