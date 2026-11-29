@@ -182,12 +182,35 @@ RULES = {
                  "leaks on a given processor depends on that processor."),
         "level": "error",
     },
+    "PQV014": {
+        "name": "MemcheckTaintLeak",
+        "short": "Secret-dependent branch or memory address under Valgrind memcheck",
+        "full": ("While the library ran under Valgrind memcheck with its secret "
+                 "inputs marked undefined, memcheck reported a conditional branch, "
+                 "or a memory address, that depends on secret bits. Either can leak "
+                 "the secret through timing or the cache; the Clangover class, a "
+                 "branch on a secret bit that a compiler introduced, is one. A "
+                 "report at a site the scheme takes by design, where the audit "
+                 "names such sites, is listed and not reported here. memcheck sees "
+                 "only the code that ran, on the inputs it was given, in this "
+                 "binary. It does not measure time, and an instruction whose "
+                 "latency depends on a secret operand, such as a division "
+                 "(PQV013), is neither a branch nor an address."),
+        "level": "error",
+    },
 }
 
 _FINDING_MAP = (
     # Scheme prefixes first: a finding's own text may contain a later needle
     # ("LMS malformed" holds "malformed", which means CannotVerify below).
     ("secret-dependent division", "PQV013"),
+    # memcheck's own reports, a secret branch or address: ML-KEM's and Classic
+    # McEliece's findings say the first, ML-DSA's and FN-DSA's the second. They
+    # come before every generic needle, because the text ends with the
+    # library's function name: a name holding "boundary" or "malformed" would
+    # otherwise file the leak as a warning (PQV005, PQV000).
+    ("secret-dependent behaviour under Valgrind memcheck", "PQV014"),
+    (": memcheck: ", "PQV014"),
     ("no NIST vector ran", "PQV000"),        # a stage no vector reached, any audit
     ("ML-DSA:",     "PQV008"),
     ("LMS/XMSS:",   "PQV009"),
