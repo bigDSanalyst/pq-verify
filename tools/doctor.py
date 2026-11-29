@@ -791,6 +791,14 @@ def apply_candidate(repo, bundle, manifest, changed, commits):
 
 # ─────────────────────────────── driver ───────────────────────────────
 
+def _refuses(c, changed):
+    """Whether check `c` refuses --apply of `changed`. A BLOCK does, unless it
+    names the files whose re-pin repairs it and the candidate replaces every
+    one. A BLOCK that names none refuses: "replaces every file it names" is
+    vacuously true of an empty list, and is not read so."""
+    return c.status == BLOCK and not (c.repairs and c.repairs <= set(changed))
+
+
 def token(manifest, changed, checks):
     """What was examined and what was found, as one hash: two runs with the
     same token saw the same vectors and reached the same findings."""
@@ -867,8 +875,7 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
         # pass refuses it too: a suite that could not run (a reference
         # implementation missing) only warned, and --apply re-pinned a file
         # nothing had run.
-        blocked = [c for c in checks if c.status == BLOCK
-                   and not (c.repairs and c.repairs <= set(changed))]
+        blocked = [c for c in checks if _refuses(c, changed)]
         unrun = [c for c in checks if c.key.startswith("suite:") and c.status != OK]
         ran = {c.key[len("suite:"):] for c in checks
                if c.key.startswith("suite:") and c.status == OK}

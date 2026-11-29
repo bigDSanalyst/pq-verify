@@ -4462,6 +4462,38 @@ def test_doctor_apply_repairs_what_the_candidate_replaces(tmp_path, monkeypatch,
     assert _doctor_run(repo, "--fast")[2][key] == "ok"
 
 
+def test_doctor_apply_refuses_a_block_that_names_no_repair(tmp_path, monkeypatch):
+    """Fail closed. "The candidate replaces every file the BLOCK names" is
+    vacuously true of a BLOCK that names none: one whose repairs are absent
+    or empty refuses --apply all the same, in the gate itself whatever the
+    constructor makes of an empty list, and through --apply with every suite
+    passing. No reference implementation needed."""
+    import json
+    D, _ = _doctor()
+    changed = {_ENCAPDECAP[0]: b"{}"}
+    for repairs in (None, set(), frozenset()):
+        c = D.Check("x", D.BLOCK, "a BLOCK", repairs=repairs)
+        assert D._refuses(c, changed), repairs
+        c.repairs = frozenset()                         # past the constructor
+        assert D._refuses(c, changed) and D._refuses(c, {}), repairs
+    named = D.Check("x", D.BLOCK, "a BLOCK", repairs={"a.json"})
+    assert not D._refuses(named, {"a.json": b"", "b.json": b""})
+    assert D._refuses(named, {"b.json": b""}) and D._refuses(named, {})
+    assert not D._refuses(D.Check("x", D.WARN, "a warning"), changed)
+
+    _doctor_suites_pass(monkeypatch)
+    monkeypatch.setattr(D, "check_watched", lambda bundle: D.Check(
+        "watched", D.BLOCK, "a BLOCK that names no file", repairs=set()))
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    repo = _doctor_repo(tmp_path, _doctor_held(cand))
+    before = _doctor_pinned(repo)
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        code = D.main(["--repo", str(repo), "--json", *_doctor_apply_args(cand)])
+    st = {c["check"]: c["status"] for c in json.loads(out.getvalue())["checks"]}
+    assert code == 1 and st["watched"] == st["apply"] == "BLOCK", st
+    assert _doctor_pinned(repo) == before
+
+
 def test_doctor_apply_refuses_a_candidate_no_suite_ran(tmp_path, monkeypatch):
     """A suite that could not run (its reference implementation missing) was
     a WARN, and --apply re-pinned past it: a file with a wrong answer, which
