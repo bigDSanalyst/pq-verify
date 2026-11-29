@@ -157,7 +157,9 @@ with its value checked against the public outputs wherever they determine
 it. Any secret-dependent branch or address that memcheck reports is a
 finding, wherever it is. There is no function-level exemption: exempting,
 say, the norm check wholesale would hide the bug class it exists to catch
-(a coefficient's sign taken with a branch, section 4).
+(a coefficient's sign taken with a branch, section 4). In SARIF a memcheck
+report is the error-level rule `PQV014`; the policy's own findings, below,
+are `PQV008`, ML-DSA's conformance rule.
 
 The site table belongs to one implementation at one pinned commit; for the
 proof of concept that is mldsa-native at `159509d`, portable C backend. Each

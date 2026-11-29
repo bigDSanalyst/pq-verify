@@ -3495,6 +3495,210 @@ def test_pqv013_is_an_error_level_rule():
                      "carried secret bits in 3 of the 3 executions checked") == "PQV013"
 
 
+# ----------------------------------------------------------------------
+# PQV014: memcheck's own reports, a branch or a memory address that depends on
+# a secret. Every constant-time audit writes them as findings, in one of two
+# forms; with no rule of their own they fell through to PQV001 (NttMismatch),
+# or for ML-DSA to PQV008 (SignatureConformanceFailure).
+
+_CT_SCHEMES = ("ML-KEM", "Classic McEliece", "FN-DSA", "ML-DSA")
+_CT_KINDS = ("branch on a secret", "secret used as a memory address")
+
+
+def _ct_leak(fn="poly_tomsg", kind="branch on a secret"):
+    return {"kind": kind, "function": fn, "count": 1}
+
+
+def _ct_findings(scheme, leaks, policy=(), failed=None):
+    """The constant-time findings `scheme`'s report writes for one failing
+    stage whose memcheck reports are `leaks` (and, for ML-DSA, whose policy
+    findings are `policy`; for ML-KEM, `failed` names an operation memcheck
+    could not run). Written by the report function itself, never retyped."""
+    from pq_verify import report
+    if scheme == "ML-KEM":
+        doc = report.to_json_kem({
+            "verified": False, "status": "FINDINGS PRESENT", "passed": 61, "total": 62,
+            "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+                       "ct:encaps": (1, 1), "ct:decaps": (0, 1)},
+            "constant_time": {"stages": {"encaps": (1, 1), "decaps": (0, 1)},
+                              "leaks": {"encaps": [], "decaps": list(leaks)},
+                              "failed": dict(failed or {})}}, param_set="ML-KEM-768")
+    elif scheme == "Classic McEliece":
+        doc = report.to_json_mceliece_audit({
+            "verified": False, "passed": 41, "total": 42,
+            "detail": {"keyGen": (10, 10), "encaps": (6, 6), "decaps": (24, 24),
+                       "ct:encaps": (1, 1), "ct:decaps": (0, 1)},
+            "outcomes": {"keyGen": "pass", "encaps": "pass", "decaps": "pass",
+                         "ct:encaps": "pass", "ct:decaps": "fail"},
+            "constant_time": {"stages": {"encaps": (1, 1), "decaps": (0, 1)},
+                              "leaks": {"encaps": [], "decaps": list(leaks)}}},
+            param_set="mceliece348864")
+    elif scheme == "FN-DSA":
+        doc = report.to_json_fndsa_audit({
+            "verified": False, "status": "FINDINGS PRESENT", "passed": 1, "total": 2,
+            "detail": {"sign": (1, 1), "ct:sign": (0, 1)},
+            "constant_time": {"stages": {"sign": (0, 1)},
+                              "leaks": [dict(lk, where="sign.c:10",
+                                             why="not a site the signer takes by design")
+                                        for lk in leaks]}}, param_set="FN-DSA-512")
+    else:
+        doc = report.to_json_dsa({
+            "verified": False, "status": "FINDINGS PRESENT", "passed": 1, "total": 2,
+            "detail": {"ct:keyGen": (1, 1), "ct:sign": (0, 1)},
+            "constant_time": {"stages": {"keyGen": (1, 1), "sign": (0, 1)},
+                              "leaks": {"keyGen": [], "sign": list(leaks)},
+                              "findings": {"keyGen": [], "sign": list(policy)}}},
+            param_set="ML-DSA-65")
+    return [f for f in doc["findings"] if "ct:" in f]
+
+
+def _assert_pqv014(scheme, kind):
+    from pq_verify.report import _rule_for
+    found = _ct_findings(scheme, [_ct_leak(kind=kind)])
+    assert len(found) == 1 and kind in found[0], found
+    assert _rule_for(found[0]) == "PQV014", (scheme, found[0], _rule_for(found[0]))
+
+
+def test_pqv014_is_an_error_level_rule():
+    """ML-KEM's finding for memcheck's branch report in poly_tomsg, verbatim,
+    is PQV014 at error level. It was PQV001, the NTT rule."""
+    from pq_verify.report import RULES, _rule_for
+    text = ("stage ct:decaps: secret-dependent behaviour under Valgrind memcheck: "
+            "branch on a secret in poly_tomsg")
+    assert _ct_findings("ML-KEM", [_ct_leak()]) == [text]       # the report's own words
+    assert _rule_for(text) == "PQV014"
+    assert RULES["PQV014"]["name"] == "MemcheckTaintLeak"
+    assert RULES["PQV014"]["level"] == "error"
+
+
+@pytest.mark.parametrize("kind", _CT_KINDS)
+@pytest.mark.parametrize("scheme", _CT_SCHEMES)
+def test_pqv014_files_each_audit_s_memcheck_findings(scheme, kind):
+    """Each constant-time audit's memcheck findings, of both kinds. ML-KEM's,
+    Classic McEliece's and FN-DSA's were PQV001; ML-DSA's were PQV008."""
+    _assert_pqv014(scheme, kind)
+
+
+def test_pqv014_takes_only_memcheck_s_own_reports():
+    """No other constant-time finding moves. ML-DSA's declassification policy
+    alone stays PQV008; a memcheck report beside it makes the finding PQV014.
+    A secret division operand stays PQV013, and an operation memcheck could
+    not run stays PQV000."""
+    from pq_verify.report import _rule_for
+    pol = ["message 1 (accepted at its first attempt): declassified at an "
+           "undocumented site: x at y"]
+    (policy_only,) = _ct_findings("ML-DSA", [], policy=pol)
+    assert "memcheck" not in policy_only and _rule_for(policy_only) == "PQV008"
+    (both,) = _ct_findings("ML-DSA", [_ct_leak()], policy=pol)
+    assert "declassification policy" in both and _rule_for(both) == "PQV014"
+    div = dict(_ct_leak("poly_compress", "secret operand of an integer division"),
+               site="poly_compress+0x4a", operand="dividend", checked=3)
+    (division,) = _ct_findings("ML-KEM", [div])
+    assert _rule_for(division) == "PQV013", division
+    (unrun,) = _ct_findings("ML-KEM", [], failed={
+        "decaps": "the run under memcheck failed: the driver failed (decaps, killed by SIGABRT)"})
+    assert "cannot verify" in unrun and _rule_for(unrun) == "PQV000", unrun
+
+
+@pytest.mark.parametrize("fn", ["poly_boundary_check", "skip_malformed", "KAT_seed"])
+@pytest.mark.parametrize("scheme", _CT_SCHEMES)
+def test_pqv014_whatever_the_function_is_called(scheme, fn):
+    """A finding ends with the library's function name, and a rule's needle
+    matches anywhere in it, first match wins. For ML-KEM, Classic McEliece and
+    FN-DSA, a name holding "boundary" filed a memcheck leak as a warning that a
+    boundary vector failed (PQV005), one holding "malformed" as a warning that
+    the run could not verify (PQV000), and one holding "KAT" as a known-answer
+    failure (PQV004)."""
+    from pq_verify.report import _rule_for
+    (found,) = _ct_findings(scheme, [_ct_leak(fn)])
+    assert fn in found and _rule_for(found) == "PQV014", (found, _rule_for(found))
+
+
+@pytest.mark.parametrize("needle, falls_to", [
+    ("secret-dependent behaviour under Valgrind memcheck",
+     {"ML-KEM": "PQV001", "Classic McEliece": "PQV001"}),
+    (": memcheck: ", {"FN-DSA": "PQV001", "ML-DSA": "PQV008"}),
+], ids=["ML-KEM and McEliece form", "ML-DSA and FN-DSA form"])
+def test_pqv014_without_a_needle_its_audits_fall_back(monkeypatch, needle, falls_to):
+    """The paired mutant: delete a needle and the audits it carries go back to
+    the rule they had before PQV014, and the routing test fails for them."""
+    from pq_verify import report
+    monkeypatch.setattr(report, "_FINDING_MAP",
+                        tuple(e for e in report._FINDING_MAP if e[0] != needle))
+    got = {s: report._rule_for(_ct_findings(s, [_ct_leak()])[0]) for s in _CT_SCHEMES}
+    assert got == {s: falls_to.get(s, "PQV014") for s in _CT_SCHEMES}
+    for scheme in falls_to:
+        with pytest.raises(AssertionError):
+            _assert_pqv014(scheme, _CT_KINDS[0])
+
+
+def test_every_rule_a_finding_can_be_filed_under_is_declared(monkeypatch):
+    """to_sarif reads each finding's rule from RULES, so a needle whose rule is
+    not declared raises the first time a finding matches it (shown below
+    with one planted). This fails before any finding does."""
+    from pq_verify import report
+    named = {rule for _, rule in report._FINDING_MAP} | {report._rule_for("")}
+    assert named <= set(report.RULES), named - set(report.RULES)
+    monkeypatch.setattr(report, "_FINDING_MAP",
+                        (("undeclared", "PQV999"),) + report._FINDING_MAP)
+    with pytest.raises(KeyError):
+        report.to_sarif([{"name": "x.so", "findings": ["an undeclared finding"]}])
+
+
+def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
+    """The SARIF of an --audit-kem --constant-time run, rendered as cli.py
+    renders it, for the result PQClean's planted Clangover-class mutant gives
+    (tools/vendor_audits.json, the PQClean clean row's first ct_mutants entry):
+    memcheck's branch reports in poly_frommsg, once in Encaps and twice in
+    Decaps, beside one of the input-check failures the same run reports.
+    Before PQV014 all three were PQV001, NttMismatch, under one fingerprint."""
+    import json
+    from pq_verify.report import RULES, sarif_notes_for_ct, to_json_kem, to_sarif
+    fn = "PQCLEAN_MLKEM768_CLEAN_poly_frommsg"
+    ct = {"stages": {"encaps": (0, 1), "decaps": (0, 1)},
+          "leaks": {"encaps": [_ct_leak(fn)], "decaps": [dict(_ct_leak(fn), count=2)]},
+          "failed": {}, "tool": "valgrind-3.22.0"}
+    doc = to_json_kem({"verified": False, "status": "FINDINGS PRESENT", "passed": 60,
+                       "total": 954,
+                       "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+                                  "edgeEk": (0, 892), "ct:encaps": (0, 1),
+                                  "ct:decaps": (0, 1)},
+                       "constant_time": ct}, param_set="ML-KEM-768", library="lib.so")
+    leaks = [f"stage ct:{op}: secret-dependent behaviour under Valgrind memcheck: "
+             f"branch on a secret in {fn}" for op in ("encaps", "decaps")]
+    assert [f for f in doc["findings"] if f.startswith("stage ct:")] == leaks
+    sarif = to_sarif([{"name": "lib.so:ML-KEM-768",
+                       "passed": doc["summary"]["checks_passed"],
+                       "total": doc["summary"]["checks_total"],
+                       "findings": doc["findings"],
+                       "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
+                     tool_version="test")
+    run = json.loads(json.dumps(sarif))["runs"][0]
+    by_rule = {}
+    for res in run["results"]:
+        by_rule.setdefault(res["ruleId"], []).append(res)
+    assert sorted(by_rule) == ["PQV001", "PQV014"]
+    # the leaks: error level, the message the finding's own text (raw), their own fingerprint
+    assert [r["message"]["text"] for r in by_rule["PQV014"]] == [
+        f"{f}  (symbol: ML-KEM-768)" for f in leaks]
+    assert {r["level"] for r in by_rule["PQV014"]} == {"error"}
+    assert {r["partialFingerprints"]["pqVerifyFinding/v1"]
+            for r in by_rule["PQV014"]} == {"lib.so:PQV014"}
+    # the input-check failure keeps its rule and fingerprint
+    (conf,) = by_rule["PQV001"]
+    assert conf["message"]["text"] == ("stage edgeEk: accepted 892 of 892 invalid "
+                                       "encapsulation keys (Wycheproof/CCTV, FIPS 203 §7.2)"
+                                       "  (symbol: ML-KEM-768)")
+    assert conf["partialFingerprints"]["pqVerifyFinding/v1"] == "lib.so:PQV001"
+    # every result's rule is declared, PQV014 as RULES has it
+    rules = {r["id"]: r for r in run["tool"]["driver"]["rules"]}
+    assert set(rules) == set(by_rule)
+    assert rules["PQV014"]["name"] == "MemcheckTaintLeak"
+    assert rules["PQV014"]["shortDescription"]["text"] == RULES["PQV014"]["short"]
+    assert rules["PQV014"]["fullDescription"]["text"] == RULES["PQV014"]["full"]
+    assert rules["PQV014"]["defaultConfiguration"]["level"] == "error"
+
+
 def _ct_failures():
     import subprocess
     return ((RuntimeError("the driver failed (exit 139): ['Segmentation fault']"), "exit 139"),
