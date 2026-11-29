@@ -56,15 +56,6 @@ import check_vectors as W                                     # noqa: E402
 from pq_verify.core import _VECTOR_BUNDLES, _bundle_name      # noqa: E402
 
 OK, DECIDE, WARN, BLOCK = "ok", "DECIDE", "WARN", "BLOCK"
-# BLOCKs that do not refuse --apply: the pinned bundle's key lengths, which
-# re-pinning NIST's corrected files is how they are repaired, and checks of
-# what a re-pin does not touch (the other bundles, the reference
-# implementations' edge cases). A manifest that does not describe the bundle,
-# or a bundle that is not the set of files the watcher tracks, refuses it: a
-# re-pin repairs neither, and --apply used to rewrite the bundle past them.
-PINNED_SIDE = ("keycheck:pinned", "references", "upstream",
-               "edge:manifest", "references:edge", "hbs:manifest",
-               "fndsa:manifest", "mceliece:manifest", "hqc:manifest")
 STABLE_DAYS = 14          # NIST has reverted files within a day; wait this long
 REFERENCES = ("kyber-py", "dilithium-py", "slh-dsa")
 SUITES = {                # the runner for each vector directory prefix: module, function
@@ -80,11 +71,16 @@ SUITE_SIGGEN = {"SLH-DSA": "SLH-DSA-sigGen-"}   # opt-in groups a re-pin must ru
 
 
 class Check:
-    """One computed finding. `fix` is a command or an act, never an opinion."""
+    """One computed finding. `fix` is a command or an act, never an opinion.
 
-    def __init__(self, key, status, headline, detail="", fix=""):
+    `repairs`, on a BLOCK of the pinned bundle, names the files whose re-pin
+    repairs it: --apply lets that BLOCK through only when the candidate
+    replaces every one of them. A BLOCK without it refuses --apply."""
+
+    def __init__(self, key, status, headline, detail="", fix="", repairs=None):
         self.key, self.status = key, status
         self.headline, self.detail, self.fix = headline, detail, fix
+        self.repairs = frozenset(repairs) if repairs else None
 
     def as_dict(self):
         return {"check": self.key, "status": self.status, "headline": self.headline,
@@ -174,12 +170,17 @@ def check_manifest(bundle, manifest):
         parts.append(f"no nist_commit recorded: {', '.join(nocommit)}")
     if altered:
         parts.append(f"content differs from its pinned sha256: {', '.join(altered)}")
+    # A re-pin rewrites a file's manifest entry, commit included, and a
+    # verbatim file's text; it never reviews a file the manifest lacks, nor
+    # puts one it only names through the suites.
+    repairs = None if (missing or extra) else set(altered) | set(nocommit)
     return Check("manifest", BLOCK, "MANIFEST.json does not describe the bundle",
                  "; ".join(parts) + ". Reports cite the manifest as the vector "
                  "revision, so they would name vectors that were not used.",
                  "for each file listed, record its NIST commit (find it with "
                  "git -C ACVP-Server log -1 -- gen-val/json-files/<file>); "
-                 "--apply fills the manifest only for files it re-pins")
+                 "--apply fills the manifest only for files it re-pins",
+                 repairs=repairs)
 
 
 def check_watched(bundle):
@@ -226,7 +227,8 @@ def check_parse(bundle):
         return Check("parse:pinned", OK, "every bundled file is valid JSON")
     return Check("parse:pinned", BLOCK, f"{len(bad)} bundled file(s) are not valid JSON",
                  "; ".join(bad) + ". The suites that read them stop on them.",
-                 "restore the archive from git (git checkout -- pq_verify/vectors)")
+                 "restore the archive from git (git checkout -- pq_verify/vectors)",
+                 repairs={b.split(" (", 1)[0] for b in bad})
 
 
 def keycheck_problems(files):
@@ -260,12 +262,17 @@ def check_keycheck(files, label):
     if not bad:
         return Check(f"keycheck:{label}", OK,
                      f"{label}: every key-check key has its FIPS 203 length")
+    # The pinned bundle's are repaired by re-pinning NIST's corrected files:
+    # what the doctor exists for (2.8.0). A candidate's are its own fault.
+    repairs = ({n for n, d in files.items() if keycheck_problems({n: d})}
+               if label == "pinned" else None)
     return Check(f"keycheck:{label}", BLOCK,
                  f"{label}: {len(bad)} key-check key(s) have the wrong length",
                  "; ".join(bad[:5]) + (" …" if len(bad) > 5 else "") +
                  ". A wrong-length invalid key is rejected on length alone, so "
                  "the check it is labelled as testing never runs.",
-                 "do not pin this revision; report it to NIST (usnistgov/ACVP-Server)")
+                 "do not pin this revision; report it to NIST (usnistgov/ACVP-Server)",
+                 repairs=repairs)
 
 
 def reference_pins(repo):
@@ -849,12 +856,19 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
                 Check("provenance", OK, "NIST commit recorded for every changed file")]
 
     if apply:
-        # Any BLOCK refuses the re-pin but those in PINNED_SIDE, which a re-pin
-        # repairs or does not touch; the result is re-checked below. A
-        # candidate no suite has shown to pass refuses it too: a suite that
-        # could not run (a reference implementation missing) only warned, and
-        # --apply used to re-pin a file nothing had run.
-        blocked = [c for c in checks if c.status == BLOCK and c.key not in PINNED_SIDE]
+        # A BLOCK refuses the re-pin unless this re-pin repairs it: a fault of
+        # the pinned bundle confined to files the candidate replaces
+        # (Check.repairs), re-checked from disk below. Every other BLOCK
+        # refuses it, the candidate's own and those no re-pin repairs: a
+        # manifest entry missing or extra, a bundle that is not the files the
+        # watcher tracks, another bundle's manifest. --apply used to let a
+        # list of checks through whatever they found, and rewrote the bundle
+        # past BLOCKs it did not repair. A candidate no suite has shown to
+        # pass refuses it too: a suite that could not run (a reference
+        # implementation missing) only warned, and --apply re-pinned a file
+        # nothing had run.
+        blocked = [c for c in checks if c.status == BLOCK
+                   and not (c.repairs and c.repairs <= set(changed))]
         unrun = [c for c in checks if c.key.startswith("suite:") and c.status != OK]
         ran = {c.key[len("suite:"):] for c in checks
                if c.key.startswith("suite:") and c.status == OK}
@@ -879,7 +893,7 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
                     "entry to CHANGELOG.md, run pytest, then open a PR"))
             # Re-check what was written, from disk, not from memory.
             nb, nm = load_bundle(P["bundles"]), load_json(P["manifest"], {})
-            for c in (check_manifest(nb, nm), check_keycheck(nb, "re-pinned")):
+            for c in (check_manifest(nb, nm), check_parse(nb), check_keycheck(nb, "re-pinned")):
                 c.key = "after:" + c.key
                 checks.append(c)
     return checks, changed, token(manifest, changed, checks)
@@ -923,13 +937,12 @@ def main(argv=None):
     ap.add_argument("--candidate-dir", metavar="DIR",
                     help="test NIST files already on disk (DIR/<suite>/<file>.json)")
     ap.add_argument("--apply", action="store_true",
-                    help="re-pin the candidate; refused while anything BLOCKs but "
-                         "the pinned bundle's key lengths (which a re-pin repairs) "
-                         "or a check of what a re-pin does not touch (the other "
-                         "bundles' manifests, the references' edge cases); while a "
-                         "suite has not passed the candidate in full; while a "
-                         "change is younger than %d days; or while its NIST commit "
-                         "is unknown" % STABLE_DAYS)
+                    help="re-pin the candidate; refused while anything BLOCKs that "
+                         "this re-pin does not repair (a BLOCK of the pinned bundle "
+                         "passes only when the candidate replaces every file it "
+                         "names), while a suite has not passed the candidate in "
+                         "full, while a change is younger than %d days, or while "
+                         "its NIST commit is unknown" % STABLE_DAYS)
     ap.add_argument("--commit", action="append", default=[], metavar="FILE=SHA",
                     help="NIST commit for a changed file, when the API is unreachable")
     ap.add_argument("--fast", action="store_true",

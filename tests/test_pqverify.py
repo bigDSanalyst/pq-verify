@@ -4352,6 +4352,116 @@ def test_doctor_apply_still_repairs_the_pinned_key_lengths(tmp_path):
     assert st["after:keycheck:re-pinned"] == "ok"
 
 
+def _doctor_suites_pass(monkeypatch):
+    """Every ACVP suite a stand-in that verifies: only the BLOCK under test
+    can refuse --apply, with or without the references installed."""
+    from pq_verify import core
+    def passes(vector_dir=None, **kw):
+        return {"passed": 1, "total": 1, "verified": True, "missing": [],
+                "skipped": 0, "detail": {}}
+    for name in ("pqverify_acvp", "pqverify_mldsa_acvp", "pqverify_slhdsa_acvp"):
+        monkeypatch.setattr(core, name, passes)
+
+
+def _doctor_overlong_pinned_keys(repo):
+    """The pinned encapDecap files with NIST c924096's over-length invalid keys."""
+    import gzip, json
+    D, _ = _doctor()
+    arc = repo / "pq_verify" / "vectors" / "acvp_vectors.json.gz"
+    with gzip.open(arc, "rt") as fh:
+        entries = json.load(fh)
+    for n in _ENCAPDECAP:
+        for g in entries[n]["testGroups"]:
+            if g.get("function") == "encapsulationKeyCheck":
+                for t in g["tests"]:
+                    if "ek" in t and t.get("testPassed") is False:
+                        t["ek"] += "00" * 416
+    D.write_bundle(arc, entries, verbatim=False)
+
+
+@pytest.mark.parametrize("case", ["keys-elsewhere", "other-bundle"])
+def test_doctor_apply_refuses_a_block_this_repin_does_not_repair(tmp_path, monkeypatch, case):
+    """A BLOCK of the pinned bundle let --apply through, on the ground that a
+    re-pin repairs it. This one does not: wrong-length keys in files the
+    candidate does not replace, or another bundle that no longer matches its
+    manifest. --apply rewrote the bundle past them."""
+    import gzip, hashlib, json
+    _doctor_suites_pass(monkeypatch)
+    D, root = _doctor()
+    n = "ML-KEM-keyGen-FIPS203/expectedResults.json"
+    with gzip.open(root / "pq_verify" / "vectors" / "acvp_vectors.json.gz", "rt") as fh:
+        doc = json.load(fh)[n]
+    cand = tmp_path / "cand"
+    (cand / n).parent.mkdir(parents=True)
+    (cand / n).write_text(json.dumps(doc, indent=1))       # new bytes, same content
+    repo = _doctor_repo(tmp_path, _doctor_held(cand, [n]))
+    if case == "keys-elsewhere":
+        _doctor_overlong_pinned_keys(repo)
+        key = "keycheck:pinned"
+    else:
+        p = repo / "pq_verify" / "vectors" / "hbs_vectors.json.gz"
+        with gzip.open(p, "rt") as fh:
+            b = json.load(fh)
+        b.pop(next(iter(b)))
+        with gzip.open(p, "wt") as fh:
+            json.dump(b, fh)
+        key = "hbs:manifest"
+    before = _doctor_pinned(repo)
+    code, doc_, st = _doctor_run(repo, *_doctor_apply_args(cand, [n]))
+    assert st[key] == "BLOCK", st
+    assert st["apply"] == "BLOCK", st
+    assert _doctor_pinned(repo) == before
+
+
+@pytest.mark.parametrize("case", ["no-commit", "altered", "not-json"])
+def test_doctor_apply_repairs_what_the_candidate_replaces(tmp_path, monkeypatch, case):
+    """The other side: a BLOCK of the pinned bundle confined to files the
+    candidate replaces is what the re-pin repairs, and does not refuse it.
+    A manifest entry with no NIST commit, a verbatim file altered from its
+    sha256, a verbatim file that is not JSON: each is re-pinned from NIST's
+    file, and the checks are clean from disk afterwards."""
+    import gzip, json
+    _doctor_suites_pass(monkeypatch)
+    D, root = _doctor()
+    if case == "no-commit":
+        cand = _doctor_candidate(tmp_path, lambda doc: None)
+        names = _ENCAPDECAP
+        repo = _doctor_repo(tmp_path, _doctor_held(cand, names))
+        mpath = repo / "pq_verify" / "vectors" / "MANIFEST.json"
+        m = json.loads(mpath.read_text())
+        for n in names:
+            del m[n]["nist_commit"]
+        mpath.write_text(json.dumps(m, indent=2))
+        key = "manifest"
+    else:
+        n = ("SLH-DSA-sigVer-FIPS205/expectedResults.json" if case == "altered"
+             else "SLH-DSA-sigGen-FIPS205/expectedResults.json")
+        names = [n]
+        with gzip.open(root / "pq_verify" / "vectors" / "slhdsa_sig_vectors.json.gz",
+                       "rt") as fh:
+            nist = json.load(fh)[n]
+        cand = tmp_path / "cand"
+        (cand / n).parent.mkdir(parents=True)
+        (cand / n).write_bytes(nist.replace("\n", "\r\n").encode())   # NIST's, new bytes
+        repo = _doctor_repo(tmp_path, _doctor_held(cand, names))
+        if case == "altered":
+            arc = repo / "pq_verify" / "vectors" / "slhdsa_sig_vectors.json.gz"
+            with gzip.open(arc, "rt") as fh:
+                entries = json.load(fh)
+            entries[n] = entries[n].replace('"testPassed": false', '"testPassed": true', 1)
+            D.write_bundle(arc, entries, verbatim=True)
+            key = "manifest"
+        else:
+            _doctor_cut_verbatim(repo, n)
+            key = "parse:pinned"
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand, names))
+    assert st[key] == "BLOCK", st
+    assert st["apply"] == "ok", doc["next"]
+    assert st["after:manifest"] == st["after:keycheck:re-pinned"] == "ok", st
+    assert st.get("after:parse:pinned", "ok") == "ok", st
+    assert _doctor_run(repo, "--fast")[2][key] == "ok"
+
+
 def test_doctor_apply_refuses_a_candidate_no_suite_ran(tmp_path, monkeypatch):
     """A suite that could not run (its reference implementation missing) was
     a WARN, and --apply re-pinned past it: a file with a wrong answer, which

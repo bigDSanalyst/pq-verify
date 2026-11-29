@@ -25,12 +25,15 @@ versioning](https://semver.org/spec/v2.0.0.html).
   checks scored 210/210), one with tests the suite could not run, and one
   with no vectors at all were ok, and `--apply` re-pinned them. The suite's
   own verdict, and the groups it lists as missing, are read now.
-- **`tools/doctor.py --apply` rewrote the bundle past a BLOCK a re-pin cannot
-  repair.** Its help said it is refused while anything BLOCKs; a manifest
-  that does not describe the bundle, or a bundled file the watcher does not
-  track, did not refuse it, on the ground that a re-pin repairs them. It
-  repairs neither. Both refuse it now. The pinned bundle's key-length check
-  still does not: re-pinning NIST's corrected files is how that is repaired.
+- **`tools/doctor.py --apply` rewrote the bundle past BLOCKs it did not
+  repair.** Its help said it is refused while anything BLOCKs, but a list of
+  checks let it through whatever they found, on the ground that a re-pin
+  repairs them: a manifest that does not describe the bundle, a bundled file
+  the watcher does not track, another bundle that no longer matches its
+  manifest. A re-pin repairs none of those. A BLOCK now refuses it unless the
+  candidate replaces every file the BLOCK names, as re-pinning NIST's
+  corrected files does for wrong-length keys, a file that is not JSON, a
+  verbatim file altered from its sha256 or an entry with no NIST commit.
 - **`tools/doctor.py` said ok for no bundle, a pinned file that is not JSON,
   and CI's pins unread.** With neither ACVP archive and no manifest, every
   check compared nothing and passed; the bundle must now be the files the

@@ -55,14 +55,16 @@ against NIST's commit message before deciding which.
 python3 tools/doctor.py --candidate --apply
 ```
 
-`--apply` is refused while anything BLOCKs, but for the pinned bundle's key
-lengths, which the re-pin repairs, and checks of what a re-pin does not touch
-(the other bundles' manifests, the references' edge cases). It is refused while
-a suite has not passed the candidate in full, a suite that could not run
-included; while any change is under 14 days old; and while a NIST commit is
-unknown. A manifest that does not describe the bundle, or a bundle that is not
-the files the watcher tracks, refuses it too: a re-pin repairs neither, so
-restore the archives from git first. It rewrites the
+`--apply` is refused while anything BLOCKs that this re-pin does not repair.
+A BLOCK of the pinned bundle passes only when the candidate replaces every file
+it names: wrong-length keys (what the doctor exists for), a file that is not
+JSON, a verbatim file altered from its sha256, an entry with no NIST commit.
+Every other BLOCK refuses it, the candidate's own and those no re-pin repairs:
+a manifest entry missing or extra, a bundle that is not the files the watcher
+tracks, another bundle's manifest. Restore those from git first. `--apply` is
+refused too while a suite has not passed the candidate in full, a suite that
+could not run included; while any change is under 14 days old; and while a
+NIST commit is unknown. It rewrites the
 bundle and `MANIFEST.json` (with each file's `nist_commit`) deterministically —
 the same inputs always produce byte-identical files — and then re-checks what
 it wrote, from disk.
