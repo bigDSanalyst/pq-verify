@@ -14,6 +14,40 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`tools/doctor.py --apply` re-pinned a file no suite had run.** A suite
+  whose reference implementation was not installed only warned, and the
+  re-pin went ahead: a NIST file with a wrong ML-KEM answer, which the
+  references fail at 239/240, was pinned with exit 0. `--apply` now refuses
+  until a suite has passed the candidate.
+- **`tools/doctor.py`: a candidate its suite did not verify passed the gate.**
+  The gate read passed == total as a pass. A candidate lacking a group the
+  pinned bundle has (NIST's encapDecap files without their decapsulation key
+  checks scored 210/210), one with tests the suite could not run, and one
+  with no vectors at all were ok, and `--apply` re-pinned them. The suite's
+  own verdict, and the groups it lists as missing, are read now.
+- **`tools/doctor.py --apply` rewrote the bundle past BLOCKs it did not
+  repair.** Its help said it is refused while anything BLOCKs, but a list of
+  checks let it through whatever they found, on the ground that a re-pin
+  repairs them: a manifest that does not describe the bundle, a bundled file
+  the watcher does not track, another bundle that no longer matches its
+  manifest. A re-pin repairs none of those. A BLOCK now refuses it unless the
+  candidate replaces every file the BLOCK names, as re-pinning NIST's
+  corrected files does for wrong-length keys, a file that is not JSON, a
+  verbatim file altered from its sha256 or an entry with no NIST commit.
+- **`tools/doctor.py` said ok for no bundle, a pinned file that is not JSON,
+  and CI's pins unread.** With neither ACVP archive and no manifest, every
+  check compared nothing and passed; the bundle must now be the files the
+  watcher tracks. A verbatim file cut in half, with a manifest describing it,
+  passed the digest check; it must now parse. With
+  `constraints-reference.txt` missing or unreadable, or pinning no version of
+  a reference, the references were reported ok without being compared with
+  CI's; that is a WARN now.
+- **`tools/doctor.py` stopped with a traceback on a file it could not read.**
+  Any changed LMS file (its runner was looked up in a module that does not
+  have it), a pinned verbatim file that is not JSON, and a candidate test
+  missing a field the checks read each ended the run with "could not run",
+  exit 2. The LMS suite now runs, and each of the others is a BLOCK naming
+  the file.
 - **The Action: a library with no audit named was never audited, and the
   step said verified.** With `library` set and neither `audit` nor `symbol`,
   the step ran the NIST suites alone and published `verified=true` for a
