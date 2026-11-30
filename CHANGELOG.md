@@ -14,6 +14,35 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`--audit-dsa` called PQClean's `crypto_sign_signature` and
+  `crypto_sign_verify` with pq-crystals ref's arguments.** The two share the
+  pqcrystals convention and a symbol name, and differ: PQClean's plain forms
+  take no context (five arguments, `crypto_sign/*/api.h` at `0586a82`) beside
+  `*_ctx` forms that take it; the ref's take it (seven arguments), and it
+  exports no `*_ctx` form. ctypes cannot tell them apart. With the `*_ctx`
+  forms left out of a build, the audit bound the plain forms and passed the
+  context pointer where the key is read from: the library read on past a
+  one-byte buffer, and a correct library was FINDINGS PRESENT: `sigGenPure`
+  0/30, every signature "differs from NIST", and `sigVerPure` 12/15, the
+  twelve invalid signatures "rejected" by the garbage key as readily as the
+  three valid ones it failed. A plain form bound beside its `*_ctx` form, or
+  under PQClean's namespace (`PQCLEAN_*`), is now called as PQClean declares
+  it: the empty-context vectors byte-exact through it, the others not
+  applicable, naming the `*_ctx` form. A symbol named like a `*_ctx` form is
+  called with its context whatever role it was named under. pq-crystals ref's
+  plain form is called as before, and no pinned row changes: PQClean's was
+  audited through its `*_ctx` forms, which auto-detection prefers. A build
+  that trims the `*_ctx` forms and does not use PQClean's names still reads
+  as the ref's.
+- **An entry point named with `--dsa-symbol sign=` or `verify=` was still set
+  aside for the `*_ctx` form.** 2.12.0 kept the named binding in the symbol
+  table, but the routing chose the context-taking form auto-detection found
+  whenever it was there, so the named entry point was never called. Shown on
+  a PQClean-shaped library with `signature` and `verify` named: the report's
+  `via` said `*_signature_ctx` and `*_verify_ctx`. A named plain form is used
+  now, before the `*_ctx` form beside it; the `*_ctx` form named explicitly,
+  or found alone, is used as before. Fixing this reached the fault above: the
+  named plain form was then called with the ref's arguments.
 - **memcheck's constant-time findings were filed in SARIF under the NTT
   rule.** A secret-dependent branch or memory address that memcheck reported
   under `--constant-time` with `--audit-kem`, `--audit-mceliece` or
@@ -1202,7 +1231,7 @@ code or vendor-library verdict changes.
   4,755/4,755 for ML-KEM and 1,368/1,368 for ML-DSA. They also name what the
   harness protocol cannot carry: external μ and 256-byte contexts.
 - **The README promised "deterministic output".** A report carries the time
-  it was written, so no two are identical. The line now says what is pinned:
+  it is written, so no two are identical. The line now says what is pinned:
   the vectors, by SHA-256, and the audited library, which a report names by
   its SHA-256.
 - **The README said every ML-DSA declassification's value is checked.** It
@@ -2224,8 +2253,8 @@ verdict, exit code or pinned vector changes. One JSON report label does:
 ### Added — constant-time audit (`--constant-time`)
 
 - **`--audit-kem PATH SET --constant-time`** runs the vendor's own Encaps
-  (m secret) and Decaps (the K-PKE secret key and z secret, on a valid and on
-  a random ciphertext) under Valgrind memcheck with the secret bytes marked,
+  (m secret) and Decaps (the K-PKE secret key and z secret, on a valid and
+  on a random ciphertext) under Valgrind memcheck with the secret bytes marked,
   and fails on every secret-dependent branch or memory address, naming the
   function. Stages `ct:encaps`, `ct:decaps`; the report's `side_channel`
   gains `constant_time_checked` with the exact scope.
@@ -2283,8 +2312,8 @@ verdict, exit code or pinned vector changes. One JSON report label does:
   VERIFY, never a refusal (as a refusal it would pass every invalid-input
   check). Determinism is tested: checks a harness cannot be held to are not
   applicable. Its ML-DSA message convention (M′, or M with an empty context)
-  is settled against a NIST signature. It must accept its own fresh signature
-  before its rejections are scored.
+  is settled against a NIST signature. It must accept its own fresh
+  signature before its rejections are scored.
 - Seed-form decapsulation keys (d ‖ z, FIPS 203 §7.1) are checked as such,
   not failed.
 - `tools/harness_audit.py` rebuilds Crucible's Go `crypto/mlkem` and CIRCL
@@ -2303,8 +2332,8 @@ verdict, exit code or pinned vector changes. One JSON report label does:
   `pq-verify/fndsa-audit-result`, `track: "draft"`, JSON and SARIF, run in an
   isolated child process like every other audit.
 - Stages: the pinned signatures verify and open; every malformed input is
-  refused (including a public key with the wrong header); the library's keys
-  are canonical and satisfy h·f = g mod q; its signatures verify under
+  refused (including a public key with the wrong header); the library's
+  keys are canonical and satisfy h·f = g mod q; its signatures verify under
   pq-verify's verifier and its own, are in range, and never reuse a nonce.
 - **The public-key range check is now tested so only the decoder can catch
   it.** The case used to set a coefficient to 0x3FFF, which also changed the
@@ -2369,8 +2398,8 @@ verdict, exit code or pinned vector changes. One JSON report label does:
   before building untuned, with the flags each engine got recorded in
   `core.ENGINE_FLAGS`; C++ engines built as
   C++17). Engine 6 build failures are now DEGRADED with the compiler's
-  message and their checks recorded as skipped, rather than vanishing from
-  the count.
+  message and their checks recorded as skipped, rather than vanishing from the
+  count.
 - **CI pinned to `ubuntu-24.04`** ahead of `ubuntu-latest` moving to
   Ubuntu 26; failing tests on the macOS job are reported as annotations.
 
@@ -2649,8 +2678,8 @@ verdict, exit code or pinned vector changes. One JSON report label does:
   ML-DSA zeta tables are root^brv(i) mod q as FIPS 203/204 define them. A
   certificate passes only if coqc accepts it **and** `Print Assumptions`
   reports every theorem closed, so an `Admitted` proof (which coqc accepts)
-  or an added axiom fails. The "Coq-certified" tagline is replaced by what is
-  actually proved.
+  or an added axiom fails. The "Coq-certified" tagline is replaced by what
+  is actually proved.
 
 ### Added
 
@@ -2816,10 +2845,10 @@ verdict, exit code or pinned vector changes. One JSON report label does:
   2.8.0 still reproduces the old results.
 
 - **The NIST watcher now checks the shipped bundle.** It compared upstream only
-  to its own baseline. The baseline was advanced to NIST's fixes but the bundle
-  was not, so every weekly run reported "no change". It now also compares
-  upstream to `MANIFEST.json` and reports files the bundle lags, and it adds to
-  one open issue instead of opening a new one each week.
+  to its own baseline. The baseline was advanced to NIST's fixes but the
+  bundle was not, so every weekly run reported "no change". It now also
+  compares upstream to `MANIFEST.json` and reports files the bundle lags, and
+  it adds to one open issue instead of opening a new one each week.
 
 ### Added
 
@@ -2871,8 +2900,8 @@ verdict, exit code or pinned vector changes. One JSON report label does:
 
   When a check fails it tests the other order explicitly and says so: *"there
   is no valid encapsulation key at offset 0, but there IS one at the offset
-  the other order gives"*. That is a root cause rather than a mismatch, and it
-  is sound rather than heuristic — random bytes pass the FIPS 203 §7.2 check
+  the other order gives"*. That is a root cause rather than a mismatch, and
+  it is sound rather than heuristic — random bytes pass the FIPS 203 §7.2 check
   with probability below 2⁻¹⁴⁰.
 
   New rule `PQV007` (`HybridCompositionMismatch`). The report is
@@ -2881,11 +2910,11 @@ verdict, exit code or pinned vector changes. One JSON report label does:
 
 - **`side_channel` on every machine-readable report.** Functional conformance
   and leakage are independent properties, and this tool only measures the
-  first. KyberSlash and Clangover were byte-exact correct against every vector
-  and still recovered secret material through timing; a tool that checked only
-  what pq-verify checks would have passed both. Rather than leave that to be
-  inferred, every native report and the SARIF output now carry
-  `"measured": false` with the reason. Native report schemas move to
+  first. KyberSlash and Clangover were byte-exact correct against every
+  vector and still recovered secret material through timing; a tool that
+  checked only what pq-verify checks would have passed both. Rather than
+  leave that to be inferred, every native report and the SARIF output now
+  carry `"measured": false` with the reason. Native report schemas move to
   `schema_version` 1.1.
 
 ### Changed
@@ -2962,13 +2991,13 @@ Users of 2.6.7 or earlier on shared or multi-user hosts should upgrade.
   `pq-verify[full]` cannot resolve below it: `kyber-py` and `dilithium-py` both
   require `>=3.9`.
 - **`--audit-kem --fail-on-finding` always exited 0.** It assigned a variable
-  nothing read, so a library with faults — or one that could not be audited at
-  all — passed a CI gate.
+  nothing read, so a library with faults — or one that could not be audited
+  at all — passed a CI gate.
 - **`--json` and `--sarif` were silently ignored** by every task except
   `--audit-so`. ACVP and KEM runs now emit reports; a task with none says so
   instead of leaving an empty path.
-- **A target the dynamic linker could not load raised a traceback** out of the
-  CLI instead of being reported as cannot-verify.
+- **A target the dynamic linker could not load raised a traceback** out of
+  the CLI instead of being reported as cannot-verify.
 - **Two report-producing tasks in one invocation** overwrote each other's
   `--json` file without saying so.
 - Compiler diagnostics are no longer discarded to `/dev/null`, where a broken
