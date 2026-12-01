@@ -284,8 +284,11 @@ integer divisions are listed for a reviewer instead, on x86, ARM and RISC-V;
 an ML-KEM report says why the check did not run. Those reachable from the
 secret-input entry points are marked by call-graph reachability, the
 note-level rule `PQV012`: a review pointer and not a timing verdict, whose
-"not reached" is a lower bound because calls through a function pointer are
-not resolved. Nor does memcheck see the values a
+"not reached" is a lower bound because calls and jumps through a pointer, or
+into code that is not one named function, are not resolved, and which is not
+computed for a library without its symbol table (stripped). A jump CET marks
+`notrack` is taken for a switch's jump table, so a tail call through a function
+pointer declared `nocf_check` goes unseen. Nor does memcheck see the values a
 computation produces (Berzati et al.'s
 template attack on ML-DSA's signing-time values,
 [CONSTANT-TIME.md](CONSTANT-TIME.md#5-scope)) or anything below the

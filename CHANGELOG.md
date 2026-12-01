@@ -14,6 +14,61 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Division reachability (`PQV012`) called itself exact when it was not.**
+  A tail call through a pointer -- `return fp(x)`, compiled to a jump -- was
+  neither an edge nor counted, nor was a call through a retpoline thunk. So
+  reachable code making no other transfer through a pointer was "complete":
+  "no integer division is reachable", with no lower-bound caveat, though the
+  code behind the pointer was never looked at. In the pinned constant-time
+  audits, liboqs's portable Classic McEliece build was "complete" in all ten
+  sets: encapsulation and decapsulation reach `OQS_SHA3_shake256` and
+  `OQS_randombytes`, which jump through liboqs's SHA-3 callback table and its
+  randombytes pointer. That build lists no integer division, and its note, "no
+  integer division is reachable", now carries the lower-bound caveat; taken as
+  entry points, 403 exported functions of the pinned builds were "complete"
+  the same way. Both now count as unresolved, as do AArch64's `br` and
+  RISC-V's `jr`, and a tail call through a table of function pointers, which
+  gcc and clang compile to `jmp *(%rdx,%rax,8)`. A jump through a register is
+  also how a switch reaches its jump table: one CET marks `notrack` is not
+  counted, an unmarked one is. On AArch64 a target after an immediate
+  (`tbz w0, #3, <foo>`) was cut off with the comment, which there starts `//`,
+  not `#`.
+- **Division reachability reported a division reachable when it was not.**
+  The call graph was keyed by function name, so two `static` functions of one
+  name were one node, and a division reached only through the other was
+  "reachable" from the entry point: the soundness the docs promise did not
+  hold. The pinned liboqs and PQClean builds have such names (`do_sign`,
+  `gen_e`, `layer`). In the pinned constant-time audits the merge put functions
+  no call reaches in the reachable set -- liboqs's `gen_e` of one McEliece set
+  reached other sets' helpers -- though none with a listed division, so no
+  recorded result changed. The nodes are now the bodies objdump lists, by
+  address, and an edge goes to the body holding its target; `reached_functions`
+  counts the library's own bodies, not its PLT stubs (it counted names,
+  functions outside the library among them). A stripped library is listed by
+  its exported names alone, and a call to a static function reads as one to the
+  export before it (`<dv@plt+0xd0>`): its division was "reachable", and
+  "complete". No reachability is reported for a library without its symbol
+  table now. A jump into the middle of another listed function counts as
+  unresolved, in `unnamed_targets`, apart from `indirect_calls`; a function and
+  its cold part (`foo.cold`, which gcc splits off) are one function.
+- **A lazily bound PLT stub's jump to the binder read as a call to `_init`.**
+  objdump names PLT0 after the symbol before it (`<_init+0x20>`); taken by
+  name, every stub reached `_init` and its call through a pointer. That call
+  alone made liboqs's other pinned constant-time audits (ML-KEM, FN-DSA, the
+  distribution McEliece build) a lower bound; they still are, now for the jumps
+  through the SHA-3 callback table that are there, and the caveat says "call or
+  jump". Taken as entry points, 2,081 exported functions of 26 pinned builds
+  were needlessly a lower bound. A stub now reaches only the function it stands
+  for. The lower-bound caveat also said "a call through a pointer" whatever the
+  reason; an entry point that was not found, and a jump into code that is not
+  one named function, are now named as such.
+- **A library built with a version script could not be audited.** `nm -D`
+  lists its symbols with their version (`OQS_SIG_ml_dsa_65_sign@@LIBV_1.0`), no
+  role pattern matched one, and nothing was bound: CANNOT VERIFY. The default
+  version is now listed by the name ctypes finds it under; a symbol only under a
+  hidden version, which ctypes cannot find by name, is not listed. A library
+  path starting with `-` was read as an option by nm and objdump, so it had no
+  symbols and no division list; both are given an absolute path now.
 - **`--audit-dsa` called PQClean's `crypto_sign_signature` and
   `crypto_sign_verify` with pq-crystals ref's arguments.** The two share the
   pqcrystals convention and a symbol name, and differ: PQClean's plain forms

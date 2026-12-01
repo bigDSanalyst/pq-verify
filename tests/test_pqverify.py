@@ -10170,7 +10170,9 @@ def test_reach_call_graph_reads_edges_and_indirect_calls():
     assert edges["poly_tomsg"] == {"memcpy"}                        # @plt stripped
     assert edges["encaps"] == {"enc_inner"}                         # +0x4 offset stripped
     assert edges["enc_inner"] == set()                              # GOT comment is not an edge
-    assert indirect == {"encaps": 1}                                # call *%rax; the jmp *(%rip) is not a call
+    # call *%rax; and the jmp *(%rip) through a GOT slot, a tail call through a
+    # pointer -- unresolved as much as the call is
+    assert indirect == {"encaps": 1, "enc_inner": 1}
 
 
 def test_reach_classifies_divisions_by_the_secret_path():
@@ -10181,8 +10183,9 @@ def test_reach_classifies_divisions_by_the_secret_path():
     # the decaps-path division is flagged; the keygen-only one is not
     assert set(r["reachable_divisions"]) == {"poly_compress"}
     assert r["entries"] == ["decaps", "encaps"] and r["entries_missing"] == []
-    # an unresolved indirect call on a reachable path makes "not reached" a lower bound
-    assert r["indirect_calls"] == 1 and r["complete"] is False
+    # an unresolved call or jump on a reachable path makes "not reached" a lower
+    # bound: encaps' call *%rax, and enc_inner's tail jump through the GOT
+    assert r["indirect_calls"] == 2 and r["complete"] is False
 
 
 def test_reach_is_sound_for_aarch64_bl_and_blr():
