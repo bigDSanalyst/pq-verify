@@ -265,12 +265,12 @@ def sarif_notes_for_ct(ct):
     constant-time result found reachable from the secret-input entry points.
     A review pointer, not a finding: these never enter the findings count or
     change the verdict. Empty unless reachability was computed and non-empty."""
+    from .reach import incomplete_reason
     r = (ct or {}).get("division_reachability")
     if not r or not r.get("reachable_divisions"):
         return []
-    bound = ("" if r.get("complete") else
-             " (lower bound: a pointer call in reachable code is unresolved, so "
-             "others may be reachable too)")
+    why = incomplete_reason(r)
+    bound = f" (lower bound: {why}, so others may be reachable too)" if why else ""
     return [{"rule": "PQV012", "fn": fn,
              "text": (f"integer division reachable from the secret-input path in "
                       f"{fn}{bound} -- weigh its operands for timing; pq-verify "

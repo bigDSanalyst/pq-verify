@@ -280,12 +280,24 @@ audited secret-input entry points -- Encaps and Decaps for a KEM, Sign for a
 signature -- because the division a timing reviewer must weigh is one on the
 secret path; one in key generation or dead code is not (KyberSlash was a
 division reachable from Decaps). The call graph is read from the same objdump
-output (`pq_verify/reach.py`), by the calls and tail branches it names; a call
-through a function pointer it cannot name is no edge. So "reachable" is sound --
-a division reported reachable from a secret-input entry really is reachable --
-but "not reached" is only a lower bound, which the report says whenever the
-reachable code makes an unresolved indirect call. This is a review pointer,
-emitted as the note-level SARIF rule `PQV012`, never a verdict: memcheck still
+output (`pq_verify/reach.py`). Its nodes are the function bodies objdump lists,
+by address, so two static functions of one name stay apart; its edges are the
+calls and branches whose target address objdump prints. A call or a jump
+through a pointer -- an indirect tail call, one through a table of function
+pointers, a call through a retpoline thunk, a jump table the instruction does
+not mark as one -- is no edge, and is counted; so is one into code that is not
+one named function (the middle of another function, or a name two functions
+share). A function and its cold part, `foo.cold`, are one function. CET marks a
+switch's jump table `notrack`, and such a jump is not counted; a tail call
+through a function pointer declared `nocf_check` carries the same mark, and is
+missed. So "reachable" is sound -- a division reported
+reachable from a secret-input entry really is reachable -- but "not reached" is
+only a lower bound, which the report says, with the reason, whenever the
+reachable code makes an unresolved call or jump or an entry point was not
+found. A library without its symbol table (stripped) has no function bodies
+objdump can tell apart, so no reachability is reported for it: the division
+list stands alone. This is a review pointer, emitted as the note-level SARIF
+rule `PQV012`, never a verdict: memcheck still
 does not see the division's timing, and a division on public data is harmless
 even on the secret path. The pinned PQClean and liboqs builds of ML-KEM and
 Falcon have no integer division at all, so there is nothing to reach; the gate

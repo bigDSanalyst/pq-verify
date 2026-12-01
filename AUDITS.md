@@ -1365,8 +1365,8 @@ pass every NIST, Wycheproof, CCTV and accumulated stage -- and caught here:
 The library's integer divisions are also listed, and those reachable from
 Encaps or Decaps are marked by call-graph reachability. This is the note-level
 rule `PQV012`, a review pointer and not a verdict, whose "not reached" is a
-lower bound because function-pointer calls are not resolved. It points at
-divisions the run may not have executed. Not checked, and said so in every
+lower bound because calls and jumps through a pointer are not resolved. It
+points at divisions the run may not have executed. Not checked, and said so in every
 report: instruction latency itself, key generation, and anything physical.
 The pinned builds above have no integer division, so both checks are proved
 by a negative control. A KyberSlash-class divide by q is put back into
