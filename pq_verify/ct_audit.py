@@ -312,20 +312,29 @@ def elf_machine(lib):
     return int.from_bytes(head[18:20], "little" if head[5] == 1 else "big")
 
 
-def divisions_in(disassembly, machine):
-    """{function: count} of the integer divisions in objdump -d output for
-    that ELF machine: division instructions and calls to a division routine."""
+def division_matchers(machine):
+    """(is_division(line), is_routine(name)) for objdump -d output of that ELF
+    machine: whether a line is an integer division -- an instruction, or a call
+    to a division routine -- and whether a function is itself one. The listing
+    below and pq_verify.reach use the same two, so they cannot disagree."""
     insn = re.compile(r"\s(?:%s)\s" % DIVISION_INSNS[machine])
     call = re.compile(r"<(?:%s)(?:@plt)?>" % DIVISION_ROUTINE)
     routine = re.compile(r"(?:%s)$" % DIVISION_ROUTINE)
+    return (lambda line: bool(insn.search(line) or call.search(line))), routine.match
+
+
+def divisions_in(disassembly, machine):
+    """{function: count} of the integer divisions in objdump -d output for
+    that ELF machine: division instructions and calls to a division routine."""
+    is_div, is_routine = division_matchers(machine)
     out, fn = {}, "?"
     for line in disassembly.splitlines():
         m = re.match(r"^[0-9a-f]+ <(.+)>:$", line)
         if m:
             fn = m.group(1)
-            if routine.match(fn):
+            if is_routine(fn):
                 out[fn] = 1
-        elif insn.search(line) or call.search(line):
+        elif is_div(line):
             out[fn] = out.get(fn, 0) + 1
     return out
 
@@ -343,7 +352,8 @@ def _disassemble(lib):
     if not shutil.which("objdump"):
         return None, machine, "objdump not found"
     try:
-        p = subprocess.run(["objdump", "-d", "--no-show-raw-insn", lib],
+        # An absolute path: a relative one starting with "-" is an option.
+        p = subprocess.run(["objdump", "-d", "--no-show-raw-insn", os.path.abspath(lib)],
                            capture_output=True, text=True)
     except OSError as exc:
         return None, machine, f"objdump could not run: {exc}"
@@ -409,11 +419,12 @@ def reachability_note(ct):
     r = ct.get("division_reachability")
     if not r:
         return None
+    from .reach import incomplete_reason
     reached = sorted(r["reachable_divisions"])
     others = len(ct.get("divisions") or {}) - len(reached)
-    tail = ("" if r["complete"] else
-            " A call through a pointer in the reachable code is not resolved, so "
-            "this is a lower bound, not proof the rest are unreachable.")
+    why = incomplete_reason(r)
+    tail = (f" {why[0].upper()}{why[1:]}, so this is a lower bound, not proof the rest "
+            f"are unreachable." if why else "")
     if reached:
         more = f"; {others} more present but not reached" if others > 0 else ""
         return (f"reachable from the secret-input path: {', '.join(reached)} "
