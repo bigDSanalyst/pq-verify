@@ -14,6 +14,27 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **An SLH-DSA verifier answering outside slhdsa-c's contract passed the cases
+  it must reject.** `slh_dsa.h`'s verifiers answer 1 (valid) or 0 (invalid).
+  `--audit-slhdsa` read 1 as valid and every other answer as a rejection, so a
+  verifier answering -1 for a forged signature, which a caller that tests the
+  result (`if (slh_verify(...))`) takes for valid, passed every NIST case to
+  reject and every refusal: slhdsa-c built with its three verifiers answering
+  -1 was VERIFIED, 145/145, as the unmodified library is. Any answer other than
+  0 or 1 now fails its case, naming what was returned; that build is FINDINGS
+  PRESENT, 98/145. liboqs's `slh_verify_internal`, slhdsa-c's own function, is
+  held to the same; liboqs's API answers `OQS_SUCCESS` or not, and is read as
+  liboqs's callers read it.
+- **`--audit-slhdsa` held a liboqs build without slhdsa-c's parameter objects
+  to no stage of the vectors it read.** The coverage rule fails a stage the
+  pinned bundle has vectors for, which the library has an entry point for,
+  and which the vectors read do not reach. A liboqs build that does not export
+  slhdsa-c's parameter objects (`slh_dsa_sha2_128f`, ...: liboqs exports them
+  through its `internal_api.patch`, and the pinned 0.16.0 build does) had no
+  stage required at all: given vectors without the sigVer groups of the set,
+  its run was VERIFIED, though no verification had been checked. Those
+  objects carry only the internal interface; the pure and pre-hash stages are
+  now required as for any library, and that run is CANNOT VERIFY.
 - **Division reachability (`PQV012`) called itself exact when it was not.**
   A tail call through a pointer -- `return fp(x)`, compiled to a jump -- was
   neither an edge nor counted, nor was a call through a retpoline thunk. So

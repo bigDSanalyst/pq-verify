@@ -20,6 +20,11 @@
  *   -DPQVTEST_BAD_SIGLEN        OQS_SIG_new gives the pure algorithm a signature
  *                               one byte short
  *   -DPQVTEST_VERIFY_DROP_CTX   pure verify_with_ctx_str verifies with no context
+ *   -DPQVTEST_INTERNAL_REJECT_MINUS1  slh_verify_internal answers -1, not 0, for a
+ *                               signature it rejects: outside slh_dsa.h's contract
+ *   -DPQVTEST_NO_INTERNAL       no parameter object and no slh_sign_internal or
+ *                               slh_verify_internal: a liboqs that does not export
+ *                               them (no internal_api.patch)
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -31,7 +36,9 @@
 #define SIGLEN 17088
 
 typedef struct { int set; } slh_param_t;
+#ifndef PQVTEST_NO_INTERNAL
 const slh_param_t slh_dsa_sha2_128f = {1};
+#endif
 
 typedef int (*pqv_rbg)(uint8_t *, size_t);
 typedef int (*kg_cb)(uint8_t *, uint8_t *, const uint8_t *, const uint8_t *, const uint8_t *);
@@ -146,6 +153,7 @@ WRAP(OQS_SIG_slh_dsa_shake_128_prehash_sha2_128f_, 2, "SHAKE-128")
 WRAP(OQS_SIG_slh_dsa_shake_256_prehash_sha2_128f_, 2, "SHAKE-256")
 
 /* slhdsa-c's internal interface, as liboqs's internal_api.patch exports it */
+#ifndef PQVTEST_NO_INTERNAL
 size_t slh_sign_internal(uint8_t *sig, const uint8_t *m, size_t m_sz, const uint8_t *sk,
                          const uint8_t *addrnd, const slh_param_t *prm)
 {
@@ -154,8 +162,14 @@ size_t slh_sign_internal(uint8_t *sig, const uint8_t *m, size_t m_sz, const uint
 int slh_verify_internal(const uint8_t *m, size_t m_sz, const uint8_t *sig, size_t sig_sz,
                         const uint8_t *pk, const slh_param_t *prm)
 {
-    (void)prm; return VER(0, m, m_sz, sig, sig_sz, NULL, 0, NULL, pk);
+    (void)prm;
+    int r = VER(0, m, m_sz, sig, sig_sz, NULL, 0, NULL, pk);
+#ifdef PQVTEST_INTERNAL_REJECT_MINUS1
+    if (!r) r = -1;
+#endif
+    return r;
 }
+#endif
 
 /* the head of liboqs's OQS_SIG (src/sig/sig.h) */
 typedef struct {

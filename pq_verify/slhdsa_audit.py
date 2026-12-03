@@ -67,7 +67,10 @@ Calling conventions, by symbol name:
              slh_keygen_internal and slh_keygen, slh_sign_internal and
              slh_verify_internal, slh_sign and slh_verify (pure, with a
              context), hash_slh_sign and hash_slh_verify (pre-hash, the hash
-             named as ACVP names it)
+             named as ACVP names it). Its verifiers answer 1 (valid) or 0
+             (invalid), as slh_dsa.h says; any other answer fails the case,
+             never reads as a rejection: a caller that tests the result takes
+             it for valid
   oqs        liboqs's public API, as in 0.16.0: per parameter set a pure
              algorithm, OQS_SIG_slh_dsa_pure_<set>_*, and one HashSLH-DSA
              algorithm per approved hash, OQS_SIG_slh_dsa_<hash>_prehash_<set>_*,
@@ -206,6 +209,17 @@ def _opt(b):
     return None if b is None else _buf(b)
 
 
+def _slh_verdict(name, rc):
+    """An slhdsa-c verifier's answer: 1 valid, 0 invalid (slh_dsa.h). Any
+    other value is outside that contract, and a caller that tests the result
+    takes it for valid, so it is an error, not a rejection."""
+    if rc not in (0, 1):
+        raise RuntimeError(f"{name} returned {rc}: slhdsa-c's verifiers answer "
+                           f"1 (valid) or 0 (invalid), and a caller that tests the "
+                           f"result reads {rc} as valid")
+    return rc == 1
+
+
 class VendorSLHDSA:
     # Buffers are the sizes FIPS 205 gives. The room to see a write past the
     # end is the guard bytes every call's buffers sit between (pq_verify.bounds),
@@ -317,17 +331,20 @@ class VendorSLHDSA:
 
     def verify_internal(self, m, sig, pk):
         f = self._need("verify_internal", "internal verification")
-        return f(_buf(m), len(m), _buf(sig), len(sig), _buf(pk), self.prm) == 1
+        return _slh_verdict(self.sym["verify_internal"],
+                            f(_buf(m), len(m), _buf(sig), len(sig), _buf(pk), self.prm))
 
     def verify(self, m, sig, ctx, pk):
         f = self._need("verify", "pure verification")
-        return f(_buf(m), len(m), _buf(sig), len(sig), _buf(ctx), len(ctx), _buf(pk),
-                 self.prm) == 1
+        return _slh_verdict(self.sym["verify"],
+                            f(_buf(m), len(m), _buf(sig), len(sig), _buf(ctx), len(ctx),
+                              _buf(pk), self.prm))
 
     def verify_prehash(self, m, sig, ctx, ph, pk):
         f = self._need("verify_prehash", "pre-hash verification")
-        return f(_buf(m), len(m), _buf(sig), len(sig), _buf(ctx), len(ctx), ph.encode(),
-                 _buf(pk), self.prm) == 1
+        return _slh_verdict(self.sym["verify_prehash"],
+                            f(_buf(m), len(m), _buf(sig), len(sig), _buf(ctx), len(ctx),
+                              ph.encode(), _buf(pk), self.prm))
 
     # ---- what the audit asks of every convention ---------------------------
 
@@ -485,7 +502,8 @@ class VendorSLHDSAOQS:
 
     def verify_internal(self, m, sig, pk):
         f = self._need("verify_internal", None, "internal verification (slh_verify_internal)")
-        return f(_buf(m), len(m), _buf(sig), len(sig), _buf(pk), self.prm) == 1
+        return _slh_verdict("slh_verify_internal",
+                            f(_buf(m), len(m), _buf(sig), len(sig), _buf(pk), self.prm))
 
     def _hash(self, ph):
         if ph not in OQS_HASHES:
@@ -654,12 +672,12 @@ def load_cases(mode, param_set, vector_dir=None, live=False):
 
 def _expected_stages(v):
     """The stages the pinned bundle has vectors for, for v.set, that v has an
-    entry point for: those every vector source must reach
-    (pq_verify.coverage). A library without the parameter set has none."""
+    entry point for (its via_map): those every vector source must reach
+    (pq_verify.coverage). Not slhdsa-c's parameter object: a liboqs build
+    need not export it, and only the internal interface goes through it; a
+    library the audit cannot use at all never gets this far."""
     from .coverage import pinned, groups
     from .core import _SLHDSA_DIRS
-    if getattr(v, "prm", True) is None:
-        return set()
     via = v.via_map()
     stages = set()
     if any(groups(pinned(_SLHDSA_DIRS["keyGen"], "prompt.json"), v.set)):
