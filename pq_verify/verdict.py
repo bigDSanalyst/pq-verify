@@ -98,8 +98,8 @@ def verdict(outcomes, findings=False):
 def disagreements(doc, outcomes, status):
     """Where a report's own fields disagree with its outcomes and status:
     a stage's counts against its outcome, a stage without an outcome, the
-    summary's counts against the stages', and the findings listed against
-    the status. Empty when they agree."""
+    summary's counts against the stages', the findings listed against the
+    status, and the findings against their rules. Empty when they agree."""
     out = []
     stages = doc.get("stages") or {}
     for stage, v in stages.items():
@@ -122,6 +122,10 @@ def disagreements(doc, outcomes, status):
             out.append(f"the summary counts {summary.get('checks_passed')}/"
                        f"{summary.get('checks_total')}, the stages {counted[0]}/{counted[1]}")
     listed = doc.get("findings") or []
+    rules = doc.get("finding_rules") or []
+    if len(listed) != len(rules):
+        out.append(f"{len(listed)} finding(s) listed, "
+                   f"{len(rules)} rule(s) for them")
     if status == VERIFIED and listed:
         out.append(f"verified with {len(listed)} finding(s) listed")
     if status != VERIFIED and not listed:
@@ -137,9 +141,13 @@ def finalize(doc, outcomes, findings=False):
     problems = disagreements(doc, outcomes, status)
     if problems:
         status, verified = CANNOT, False
+        # PQV000 is spelled out: report.py imports this module, so RULES is
+        # not imported here (tests/test_structural_routing.py checks that
+        # every rule the source names is declared).
         doc["findings"] = list(doc.get("findings") or []) + [
             "cannot verify: the report disagrees with its own checks ("
             + "; ".join(problems) + "), a pq-verify defect"]
+        doc["finding_rules"] = list(doc.get("finding_rules") or []) + ["PQV000"]
         if isinstance(doc.get("summary"), dict) and "findings" in doc["summary"]:
             doc["summary"]["findings"] = len(doc["findings"])
     doc["status"], doc["verified"] = status, verified

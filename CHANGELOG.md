@@ -5,12 +5,42 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`finding_rules`: each finding's rule**, beside `findings`, one per
+  finding and in the same order, as the report's builder files it. Every
+  audit's JSON carries it, and so do the scan's, `--verify-response`'s and
+  `--verify-hybrid`'s.
+- **`PQV015` (VerificationUnavailable, error level): a check the run was
+  asked for did not run.** pq-verify files under it the constant-time check
+  (`--constant-time`) of `--audit-kem`, `--audit-dsa`, `--audit-fndsa` and
+  `--audit-mceliece` when that check could not run for the library: its
+  tools missing, its driver or its self-test failing, a run that did not
+  finish, or a library without what it needs (an ML-DSA build without
+  pq-verify's constant-time shim). The finding says which.
+
 ### Changed
 
 - **v2.21.0 has its own Zenodo deposit**,
   [10.5281/zenodo.24634847](https://doi.org/10.5281/zenodo.24634847).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
   name it, replacing v2.20.0's.
+- **A SARIF result's rule is the one the report's builder files the finding
+  under; it is no longer read from the finding's words.** `to_sarif`
+  matched each finding's text against a list of substrings, first match
+  wins, `PQV001` when none matched. So the list's order decided some rows,
+  and words a finding quotes (a library's function name, an exception's
+  message, a reason) could change its rule. Apart from words a finding
+  quotes, each finding keeps the rule that matching gave it, but for one
+  row: the constant-time check that could not run, which was `PQV001`
+  (`--audit-kem`, `--audit-fndsa`, `--audit-mceliece`) or, through its
+  "ML-DSA:" prefix, `PQV008` (`--audit-dsa`), is `PQV015`, still at error
+  level. Code scanning keys an alert to its rule, so an open alert on that
+  row closes and one under `PQV015` opens. Each finding's text, the status
+  and the exit code are unchanged.
+- **`to_sarif` needs each result's `finding_rules`.** A result whose
+  findings and rules do not pair up raises `ValueError`, as each report
+  builder does: no rule is guessed for a finding.
 
 ### Fixed
 

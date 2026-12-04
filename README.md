@@ -400,6 +400,7 @@ SARIF-to-ASFF conversion step.
 | `PQV012` | An integer division is reachable from a secret-input entry point (note; a review pointer, not a timing verdict) |
 | `PQV013` | An integer division took a secret operand at run time (`--audit-kem --constant-time`, x86-64, with gdb) |
 | `PQV014` | A branch or memory address depended on a secret under Valgrind memcheck (`--constant-time` with `--audit-kem`, `--audit-dsa`, `--audit-mceliece` or `--audit-fndsa`); ML-DSA's declassification policy findings are `PQV008` |
+| `PQV015` | A check the run was asked for did not run: the constant-time check of `--audit-kem`, `--audit-dsa`, `--audit-fndsa` or `--audit-mceliece`, when it could not run for the library; the finding says why (an error, not a finding about the library) |
 | `PQV000` | The run could not verify this — not a pass and not a failure |
 
 `--fail-on-finding` exits non-zero, so it can gate a merge.

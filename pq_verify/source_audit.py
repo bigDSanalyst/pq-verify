@@ -824,7 +824,8 @@ def _where(f):
 
 
 def judge(src, checks, ex, scheme="ML-KEM"):
-    """(findings, notes, cannot): what the runs show about the library."""
+    """(findings, notes, cannot): what the runs show about the library. Each
+    finding is a defect in the C source, which the report files as PQV010."""
     findings, notes, cannot = [], [], []
     expected = SCHEMES[scheme]["checks"]
     for r in checks:
@@ -929,7 +930,8 @@ def pqverify_audit_source(src, includes=(), symbols=None, jobs=None, timeout=360
         if verbose:
             print(*a, flush=True)
     result = {"source": src, "status": "CANNOT VERIFY", "verified": False,
-              "findings": [], "notes": [], "checks": [], "exhaustive": None,
+              "findings": [], "finding_rules": [], "notes": [], "checks": [],
+              "exhaustive": None,
               "selftest": None, "layout": None, "tools": None, "reason": None,
               "artifact": artifact(src) if os.path.isdir(src) else None,
               "limits": {"timeout_s": timeout, "memory_gb": memory_gb},
@@ -982,6 +984,8 @@ def pqverify_audit_source(src, includes=(), symbols=None, jobs=None, timeout=360
                                  lambda task: sc["jobs"][task[0]][4], budget)
     findings, notes, cannot = judge(src, result["checks"], ex, layout["scheme"])
     result["findings"], result["notes"] = findings, notes
+    # Every finding judge words is a defect in the C source: its rule is PQV010.
+    result["finding_rules"] = ["PQV010"] * len(findings)
     # A finding stands on a check whose controls passed; what could not be
     # decided is still said, beside it.
     result["reason"] = "; ".join(cannot) or None

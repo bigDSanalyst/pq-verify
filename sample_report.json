@@ -19,6 +19,7 @@
       "checks_passed": 4,
       "checks_total": 4,
       "findings": [],
+      "finding_rules": [],
       "kat": {
         "name": "ML-KEM-512/768/1024",
         "level": "every parameter set (the NTT does not depend on module rank k)",

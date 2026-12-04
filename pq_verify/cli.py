@@ -1132,7 +1132,8 @@ def _main(argv=None):
             # JSON/SARIF a failing one does, with nothing counted as passed.
             print(f"  cannot verify {path}: {why}")
             scan_results = [{"name": f"{path}:{sym}", "passed": 0, "total": 0,
-                             "findings": [f"cannot verify: {why}"]}]
+                             "findings": [f"cannot verify: {why}"],
+                             "finding_rules": ["PQV000"]}]
         elif out[0] == "input":
             # An unloadable file or a refused width/field mismatch is an input
             # error, not a verification outcome: say so and stop rather than
@@ -1196,7 +1197,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_kem[0]}:{kem_ran}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=kem_artifact)
         # A KEM audit that found faults, or that could not run at all, must
@@ -1215,7 +1216,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_dsa[0]}:{dsa_ran}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=dsa_artifact)
         if doc.get("scope"):
@@ -1239,7 +1240,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_hbs}:LMS/XMSS",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
                 tool_version=VERSION, artifact=hbsa_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1262,7 +1263,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_harness[0]}:{args.audit_harness[1]}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
                 tool_version=VERSION, artifact=har_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1285,7 +1286,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_contained[0]}:{args.audit_contained[1]}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
                 tool_version=VERSION, artifact=doc["artifact"])
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1309,7 +1310,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_slhdsa[0]}:{sla_ran}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
                 tool_version=VERSION, artifact=sla_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1333,7 +1334,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_fndsa[0]}:{fna_ran}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=fna_artifact)
         if doc.get("scope"):
@@ -1358,7 +1359,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_mceliece[0]}:{mca_ran}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=mca_artifact)
         if doc.get("scope"):
@@ -1383,7 +1384,7 @@ def _main(argv=None):
                 [{"name": f"{args.audit_hqc[0]}:{hqa_ran}",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
                 tool_version=VERSION, artifact=hqa_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1405,7 +1406,8 @@ def _main(argv=None):
                 [{"name": f"{response_result.get('parameter_set')}:response",
                   "passed": response_result.get("passed", 0),
                   "total": response_result.get("total", 0),
-                  "findings": response_result.get("findings", [])}],
+                  "findings": response_result.get("findings", []),
+                  "finding_rules": response_result.get("finding_rules", [])}],
                 tool_version=VERSION, artifact=response_result.get("artifact"))
         # INCOMPLETE and CANNOT VERIFY are both "did not verify".
         if gate and not response_result["verified"]:
@@ -1421,7 +1423,8 @@ def _main(argv=None):
                 [{"name": f"{hybrid_result.get('group')}:hybrid",
                   "passed": hybrid_result.get("passed", 0),
                   "total": hybrid_result.get("total", 0),
-                  "findings": hybrid_result.get("findings", [])}],
+                  "findings": hybrid_result.get("findings", []),
+                  "finding_rules": hybrid_result.get("finding_rules", [])}],
                 tool_version=VERSION, artifact=hybrid_result.get("artifact"))
         # PARTIAL and CANNOT VERIFY are both "did not verify".
         if gate and not hybrid_result["verified"]:
@@ -1447,7 +1450,8 @@ def _main(argv=None):
         if json_doc is None:
             json_doc, reported = doc, "--audit-source"
         if sarif_doc is None:
-            sarif_doc = to_sarif([{"name": "source", "findings": doc["findings"]}],
+            sarif_doc = to_sarif([{"name": "source", "findings": doc["findings"],
+                                   "finding_rules": doc["finding_rules"]}],
                                  tool_version=VERSION, artifact=doc["artifact"])
         if gate and not doc["verified"]:
             print(f"  FAILING: source audit {doc['status']}"
