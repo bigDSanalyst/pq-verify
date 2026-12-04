@@ -8,7 +8,10 @@
  * Built with -DPQVTEST_NO_PREHASH it has no pre-hash entry points; with
  * -DPQVTEST_TWO_SIGNERS it exports a second pure signer, which makes that role
  * ambiguous; with -DPQVTEST_OVERFLOW_SK seeded key generation writes a byte
- * past the end of the secret key after producing the right one.
+ * past the end of the secret key after producing the right one; with
+ * -DPQVTEST_REJECT_MINUS1 the three verifiers answer -1, not 0, for a
+ * signature they reject: outside slh_dsa.h's contract (1 valid, 0 invalid),
+ * and valid to a caller that tests the result.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -29,6 +32,15 @@ static kg_cb KG; static kgr_cb KGR; static sign_cb SIGN; static ver_cb VER;
 void pqvtest_slhdsa_register(kg_cb a, kgr_cb b, sign_cb c, ver_cb d)
 {
     KG = a; KGR = b; SIGN = c; VER = d;
+}
+
+static int verdict(int r)
+{
+#ifdef PQVTEST_REJECT_MINUS1
+    return r ? r : -1;
+#else
+    return r;
+#endif
 }
 
 int slh_keygen_internal(uint8_t *sk, uint8_t *pk, const uint8_t *sk_seed,
@@ -58,12 +70,12 @@ size_t slh_sign(uint8_t *sig, const uint8_t *m, size_t m_sz, const uint8_t *ctx,
 int slh_verify_internal(const uint8_t *m, size_t m_sz, const uint8_t *sig, size_t sig_sz,
                         const uint8_t *pk, const slh_param_t *prm)
 {
-    (void)prm; return VER(0, m, m_sz, sig, sig_sz, NULL, 0, NULL, pk);
+    (void)prm; return verdict(VER(0, m, m_sz, sig, sig_sz, NULL, 0, NULL, pk));
 }
 int slh_verify(const uint8_t *m, size_t m_sz, const uint8_t *sig, size_t sig_sz,
                const uint8_t *ctx, size_t ctx_sz, const uint8_t *pk, const slh_param_t *prm)
 {
-    (void)prm; return VER(1, m, m_sz, sig, sig_sz, ctx, ctx_sz, NULL, pk);
+    (void)prm; return verdict(VER(1, m, m_sz, sig, sig_sz, ctx, ctx_sz, NULL, pk));
 }
 #ifndef PQVTEST_NO_PREHASH
 size_t hash_slh_sign(uint8_t *sig, const uint8_t *m, size_t m_sz, const uint8_t *ctx,
@@ -76,7 +88,7 @@ int hash_slh_verify(const uint8_t *m, size_t m_sz, const uint8_t *sig, size_t si
                     const uint8_t *ctx, size_t ctx_sz, const char *ph, const uint8_t *pk,
                     const slh_param_t *prm)
 {
-    (void)prm; return VER(2, m, m_sz, sig, sig_sz, ctx, ctx_sz, ph, pk);
+    (void)prm; return verdict(VER(2, m, m_sz, sig, sig_sz, ctx, ctx_sz, ph, pk));
 }
 #endif
 #ifdef PQVTEST_TWO_SIGNERS

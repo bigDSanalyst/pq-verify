@@ -576,7 +576,9 @@ library's entry point for it: **internal** (Algorithms 19 and 20), **pure**
 (22 and 24, with a context) and **pre-hash** HashSLH-DSA (23 and 25, over all
 twelve approved hashes). For NIST's cases pq-verify builds no M′, so its
 vectors check the library's own encoding of the domain separator, the context
-length and the hash's OID.
+length and the hash's OID. A verifier must answer as `slh_dsa.h` says, 1
+(valid) or 0 (invalid): any other answer fails its case, since a caller that
+tests the result takes it for valid.
 
 Key generation is checked twice: seeded (NIST's SK.seed, SK.prf and PK.seed
 passed to `slh_keygen_internal`), and randomised, with the same seeds served
@@ -647,7 +649,10 @@ them the way liboqs's users call them:
   HashSLH-DSA one, and every algorithm's sizes as `OQS_SIG_new` reports them.
 - The internal interface goes through `slh_sign_internal` and
   `slh_verify_internal`, which liboqs exports from the same slhdsa-c copy its
-  wrappers call (`src/sig/slh_dsa/patches/internal_api.patch`).
+  wrappers call (`src/sig/slh_dsa/patches/internal_api.patch`). A build that
+  exports neither them nor slhdsa-c's parameter objects has no internal
+  interface: its cases are not applicable, and the pure and pre-hash stages
+  are still held to every vector source.
 - Not applicable, with the reason, never passes: seeded key generation
   (liboqs does not export it), an unknown hash name (each algorithm fixes its
   hash) and a failing random bit generator (the hook returns void).
