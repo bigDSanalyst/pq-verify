@@ -64,6 +64,7 @@ import os
 import zlib
 
 from .display import shown
+from .report import add_finding
 from .core import (
     DEGRADED,
     VERSION,
@@ -683,7 +684,7 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
         "vector_source": _source_label(local),
         "questions": 0, "answered": 0, "unanswered": 0, "not_asked": [],
         "passed": 0, "total": 0, "malformed": 0, "duplicates": [],
-        "unknown": [], "detail": {}, "findings": [],
+        "unknown": [], "detail": {}, "findings": [], "finding_rules": [],
         "implementation": None,
         "artifact": {"bound": False, "sha256": None,
                      "summary": "none — vendor-supplied response"},
@@ -693,7 +694,7 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
     }
 
     def _stop(msg):
-        res["findings"].append("cannot verify: " + msg)
+        add_finding(res["findings"], res["finding_rules"], "PQV000", "cannot verify: " + msg)
         DEGRADED["skipped_checks"].append("response verification")
         if verbose:
             _print(res)
@@ -824,7 +825,9 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
                     else:
                         if st == "malformed":
                             res["malformed"] += 1
-                        res["findings"].append(f"response: {label} tcId {tc} {st} — {note}")
+                        add_finding(res["findings"], res["finding_rules"],
+                                    "PQV000" if st == "malformed" else "PQV006",
+                                    f"response: {label} tcId {tc} {st} — {note}")
                     continue
                 # Score only against fields the pinned answers actually carry
                 # for this test case. A group's answerFields is the union over
@@ -833,25 +836,26 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
                 fields = [f for f in g["answerFields"] if f in exp[tc]]
                 if not fields:
                     res["malformed"] += 1
-                    res["findings"].append(
-                        f"cannot verify: {label} tcId {tc} has no pinned "
-                        f"expected value to check against")
+                    add_finding(res["findings"], res["finding_rules"], "PQV000",
+                                f"cannot verify: {label} tcId {tc} has no pinned "
+                                f"expected value to check against")
                     continue
                 for field in fields:
                     if field not in ans:
                         verdict = "malformed"
-                        res["findings"].append(
-                            f"response: {label} tcId {tc} malformed — missing "
-                            f"answer field {field!r}")
+                        add_finding(res["findings"], res["finding_rules"], "PQV000",
+                                    f"response: {label} tcId {tc} malformed — missing "
+                                    f"answer field {field!r}")
                         continue
                     st, note = _compare(field, exp[tc][field], ans[field])
                     if st != "ok":
                         verdict = "malformed" if st == "malformed" else (
                             verdict if verdict == "malformed" else "mismatch")
-                        res["findings"].append(
-                            f"response: {label} tcId {tc} "
-                            f"{'malformed' if st == 'malformed' else 'mismatch'}"
-                            f" — {note}")
+                        add_finding(res["findings"], res["finding_rules"],
+                                    "PQV000" if st == "malformed" else "PQV006",
+                                    f"response: {label} tcId {tc} "
+                                    f"{'malformed' if st == 'malformed' else 'mismatch'}"
+                                    f" — {note}")
                 if verdict == "ok":
                     tally[0] += 1
                     res["passed"] += 1
@@ -866,35 +870,36 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
 
     # ---- verdict ---------------------------------------------------------
     if res["unanswered"]:
-        res["findings"].append(
-            f"cannot verify: {res['unanswered']} of {res['questions']} "
-            f"questions unanswered — this response covers less than the prompt")
+        add_finding(res["findings"], res["finding_rules"], "PQV000",
+                    f"cannot verify: {res['unanswered']} of {res['questions']} "
+                    f"questions unanswered — this response covers less than the prompt")
         DEGRADED["skipped_checks"].append(
             f"response coverage ({param_set}: {res['unanswered']} unanswered)")
     gone = res["not_asked"]
     if gone:
         listed = gone[:_MAX_LISTED]
-        res["findings"].append(
-            f"cannot verify: {len(gone)} question group(s) the pinned bundle has for "
-            f"{param_set} were never asked: the vectors read lack them, or their "
-            f"answers ({', '.join(listed)}{', …' if len(gone) > len(listed) else ''})")
+        add_finding(res["findings"], res["finding_rules"], "PQV000",
+                    f"cannot verify: {len(gone)} question group(s) the pinned bundle "
+                    f"has for {param_set} were never asked: the vectors read lack them, "
+                    f"or their answers ({', '.join(listed)}"
+                    f"{', …' if len(gone) > len(listed) else ''})")
         DEGRADED["skipped_checks"].append(
             f"response coverage ({param_set}: {len(gone)} group(s) of the pinned "
             f"bundle never asked)")
     if res["unknown"]:
         listed = res["unknown"][:_MAX_LISTED]
-        res["findings"].append(
-            f"cannot verify: {len(res['unknown'])} answer(s) reference tcIds "
-            f"that are not in this prompt ({', '.join(listed)}"
-            f"{', …' if len(res['unknown']) > len(listed) else ''})")
+        add_finding(res["findings"], res["finding_rules"], "PQV000",
+                    f"cannot verify: {len(res['unknown'])} answer(s) reference tcIds "
+                    f"that are not in this prompt ({', '.join(listed)}"
+                    f"{', …' if len(res['unknown']) > len(listed) else ''})")
 
     if res["duplicates"]:
         listed = res["duplicates"][:_MAX_LISTED]
-        res["findings"].append(
-            f"response: {len(res['duplicates'])} question(s) answered more than "
-            f"once ({', '.join(listed)}"
-            f"{', …' if len(res['duplicates']) > len(listed) else ''}) — two "
-            f"answers to one question make the response ambiguous")
+        add_finding(res["findings"], res["finding_rules"], "PQV006",
+                    f"response: {len(res['duplicates'])} question(s) answered more "
+                    f"than once ({', '.join(listed)}"
+                    f"{', …' if len(res['duplicates']) > len(listed) else ''}) — two "
+                    f"answers to one question make the response ambiguous")
 
     failed = res["answered"] - res["passed"]
     if failed or res["duplicates"]:

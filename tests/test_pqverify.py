@@ -738,6 +738,9 @@ def test_wrong_answer_is_a_finding(tmp_path, response512):
     assert r["verified"] is False and r["status"] == "FINDINGS PRESENT"
     assert r["passed"] == 79 and r["answered"] == 80
     assert any("mismatch" in f for f in r["findings"])
+    # a wrong answer is the error-level response rule
+    assert [rule for f, rule in zip(r["findings"], r["finding_rules"])
+            if "mismatch" in f] == ["PQV006"]
 
 
 def test_flipped_boolean_decision_is_caught(tmp_path, response512):
@@ -760,6 +763,9 @@ def test_malformed_answers_do_not_count_as_passes(tmp_path, response512):
     assert r["malformed"] == 2
     assert r["passed"] == 78 and r["verified"] is False
     assert sum("malformed" in f for f in r["findings"]) == 2
+    # an answer that cannot be read is not a wrong one: the could-not-verify rule
+    assert [rule for f, rule in zip(r["findings"], r["finding_rules"])
+            if "malformed" in f] == ["PQV000", "PQV000"]
 
 
 def test_prompt_id_mismatch_refuses_to_verify(tmp_path, response512):
@@ -825,10 +831,11 @@ def test_response_report_records_the_binding(tmp_path, response512):
 
 
 def test_cannot_verify_and_mismatch_map_to_different_rules():
-    from pq_verify.report import _rule_for, RULES
-    assert _rule_for("cannot verify: 5 of 80 unanswered") == "PQV000"
-    assert _rule_for("response: x tcId 1 malformed — no") == "PQV000"
-    assert _rule_for("response: x tcId 1 mismatch — no") == "PQV006"
+    """The response verifier files cannot-verify and malformed rows under
+    PQV000, a warning, and mismatches under PQV006, an error (its rows'
+    rules: test_wrong_answer_is_a_finding and
+    test_malformed_answers_do_not_count_as_passes)."""
+    from pq_verify.report import RULES
     assert RULES["PQV000"]["level"] == "warning"   # absent check, not a failure
     assert RULES["PQV006"]["level"] == "error"
 
@@ -851,7 +858,7 @@ from pq_verify.report import (
 )
 
 _SCAN = [{"name": "lib.so:ntt", "passed": 1, "total": 3,
-          "findings": ["NTT: layer 3 mismatch"]}]
+          "findings": ["NTT: layer 3 mismatch"], "finding_rules": ["PQV001"]}]
 
 
 def test_artifact_bound_is_the_file_digest(tmp_path):
@@ -2286,13 +2293,15 @@ def test_hybrid_report_separates_the_three_outcomes(kem_vectors, tmp_path):
 
 
 def test_hybrid_findings_map_to_their_own_rule():
-    from pq_verify.report import _rule_for, RULES
-    rid = _rule_for("hybrid: clientShare length — 3 bytes, RFC 10024 pins 1216")
-    assert rid == "PQV007"
-    assert RULES[rid]["name"] == "HybridCompositionMismatch"
-    assert RULES[rid]["level"] == "error"
-    # and it must not shadow the response rule
-    assert _rule_for("response: ML-KEM tcId 1 mismatch — x") == "PQV006"
+    """The hybrid verifier's own runner files its composition mismatch under
+    PQV007, at error level: the rules ride the findings they belong to."""
+    from pq_verify.hybrid import _Res
+    from pq_verify.report import RULES
+    r = _Res()
+    r.fail("clientShare length", "3 bytes, RFC 10024 pins 1216")
+    assert len(r.findings) == 1 and r.finding_rules == ["PQV007"]
+    assert RULES["PQV007"]["name"] == "HybridCompositionMismatch"
+    assert RULES["PQV007"]["level"] == "error"
 
 
 # ---- side-channel scope, on every report shape ------------------------
@@ -3169,7 +3178,7 @@ def test_kem_constant_time_run_that_crashes_fails_its_stage_not_the_audit(tmp_pa
     correct natively, so every NIST stage still passes."""
     from pq_verify import ct_audit
     from pq_verify.core import pqverify_audit_kem
-    from pq_verify.report import to_json_kem, _rule_for
+    from pq_verify.report import to_json_kem
     why = ct_audit.available()
     if why:
         pytest.skip(why)
@@ -3189,7 +3198,8 @@ def test_kem_constant_time_run_that_crashes_fails_its_stage_not_the_audit(tmp_pa
     assert "PASS  ct:encaps  1/1" in text           # the other operation keeps its result
     doc = to_json_kem(r, param_set="ML-KEM-768")
     f = [x for x in doc["findings"] if x.startswith("stage ct:decaps")]
-    assert f and f[0].startswith("stage ct:decaps: cannot verify:") and _rule_for(f[0]) == "PQV000"
+    assert f and f[0].startswith("stage ct:decaps: cannot verify:") \
+        and doc["finding_rules"][doc["findings"].index(f[0])] == "PQV000"
     assert doc["side_channel"]["constant_time_checked"]["leak_free"] is None
 
 
@@ -3273,7 +3283,6 @@ def test_a_kyberslash_division_fails_encaps_and_decaps(tmp_path):
     class division by q passed --constant-time. Its dividend carries secret
     bits in Encaps and in Decaps's re-encryption, and both now fail, each with
     a PQV013 finding naming the site. The NIST stages are unchanged."""
-    from pq_verify.report import _rule_for
     _division_check_or_skip()
     r, doc, text = _kem_ct(tmp_path, "MUT_DIV_COMPRESS")
     d = r["detail"]
@@ -3281,7 +3290,8 @@ def test_a_kyberslash_division_fails_encaps_and_decaps(tmp_path):
     assert d["ct:encaps"] == (0, 1) and d["ct:decaps"] == (0, 1)
     divs = [f for f in doc["findings"] if "secret-dependent division at compress+" in f]
     assert {f.split(": ")[0] for f in divs} == {"stage ct:encaps", "stage ct:decaps"}, divs
-    assert all("its dividend carried secret bits" in f and _rule_for(f) == "PQV013"
+    assert all("its dividend carried secret bits" in f
+               and doc["finding_rules"][doc["findings"].index(f)] == "PQV013"
                for f in divs)
     assert "secret dividend of the division at compress+" in text
     assert "secret-division check (PQV013" in text
@@ -3329,7 +3339,6 @@ def test_a_division_check_whose_self_test_fails_cannot_verify(tmp_path, monkeypa
     """gdb attached but the planted secret division not reported: silence
     would mean nothing, so the stage fails, saying why."""
     from pq_verify import ct_div
-    from pq_verify.report import _rule_for
     _division_check_or_skip()
     monkeypatch.setattr(ct_div, "run", lambda *a, **k: {
         "errors": [], "exit_code": 0, "selftest": [False, False], "sites": {}})
@@ -3338,7 +3347,7 @@ def test_a_division_check_whose_self_test_fails_cannot_verify(tmp_path, monkeypa
     why = r["constant_time"]["failed"]["encaps"]
     assert "self-test" in why
     f = [x for x in doc["findings"] if x.startswith("stage ct:encaps: cannot verify")]
-    assert f and _rule_for(f[0]) == "PQV000"
+    assert f and doc["finding_rules"][doc["findings"].index(f[0])] == "PQV000"
 
 
 # F2: a division check that cannot run, or a constant-time run that stops on
@@ -3489,10 +3498,11 @@ def test_a_leak_is_not_leak_free_whatever_else_could_not_be_checked():
 
 
 def test_pqv013_is_an_error_level_rule():
-    from pq_verify.report import RULES, _rule_for
+    from pq_verify.report import RULES
     assert RULES["PQV013"]["level"] == "error"
-    assert _rule_for("stage ct:decaps: secret-dependent division at f+0x4: its dividend "
-                     "carried secret bits in 3 of the 3 executions checked") == "PQV013"
+    d = _ct_doc("ML-KEM", [dict(_ct_leak("poly_compress", "secret operand of an integer division"),
+                                site="f+0x4", operand="dividend", checked=3)])
+    assert d["finding_rules"] == ["PQV013"], d["findings"]
 
 
 # ----------------------------------------------------------------------
@@ -3509,8 +3519,8 @@ def _ct_leak(fn="poly_tomsg", kind="branch on a secret"):
     return {"kind": kind, "function": fn, "count": 1}
 
 
-def _ct_findings(scheme, leaks, policy=(), failed=None):
-    """The constant-time findings `scheme`'s report writes for one failing
+def _ct_doc(scheme, leaks, policy=(), failed=None):
+    """The constant-time report `scheme`'s builder writes for one failing
     stage whose memcheck reports are `leaks` (and, for ML-DSA, whose policy
     findings are `policy`; for ML-KEM, `failed` names an operation memcheck
     could not run). Written by the report function itself, never retyped."""
@@ -3549,24 +3559,31 @@ def _ct_findings(scheme, leaks, policy=(), failed=None):
                               "leaks": {"keyGen": [], "sign": list(leaks)},
                               "findings": {"keyGen": [], "sign": list(policy)}}},
             param_set="ML-DSA-65")
-    return [f for f in doc["findings"] if "ct:" in f]
+    return doc
+
+
+def _ct_findings(scheme, leaks, policy=(), failed=None):
+    """The constant-time findings' texts, for the pins that check words."""
+    d = _ct_doc(scheme, leaks, policy=policy, failed=failed)
+    return [f for f in d["findings"] if "ct:" in f]
 
 
 def _assert_pqv014(scheme, kind):
-    from pq_verify.report import _rule_for
-    found = _ct_findings(scheme, [_ct_leak(kind=kind)])
+    d = _ct_doc(scheme, [_ct_leak(kind=kind)])
+    found = d["findings"]
     assert len(found) == 1 and kind in found[0], found
-    assert _rule_for(found[0]) == "PQV014", (scheme, found[0], _rule_for(found[0]))
+    assert d["finding_rules"] == ["PQV014"], (scheme, found, d["finding_rules"])
 
 
 def test_pqv014_is_an_error_level_rule():
     """ML-KEM's finding for memcheck's branch report in poly_tomsg, verbatim,
     is PQV014 at error level. It was PQV001, the NTT rule."""
-    from pq_verify.report import RULES, _rule_for
+    from pq_verify.report import RULES
     text = ("stage ct:decaps: secret-dependent behaviour under Valgrind memcheck: "
             "branch on a secret in poly_tomsg")
-    assert _ct_findings("ML-KEM", [_ct_leak()]) == [text]       # the report's own words
-    assert _rule_for(text) == "PQV014"
+    d = _ct_doc("ML-KEM", [_ct_leak()])
+    assert d["findings"] == [text]       # the report's own words
+    assert d["finding_rules"] == ["PQV014"]
     assert RULES["PQV014"]["name"] == "MemcheckTaintLeak"
     assert RULES["PQV014"]["level"] == "error"
 
@@ -3584,65 +3601,49 @@ def test_pqv014_takes_only_memcheck_s_own_reports():
     alone stays PQV008; a memcheck report beside it makes the finding PQV014.
     A secret division operand stays PQV013, and an operation memcheck could
     not run stays PQV000."""
-    from pq_verify.report import _rule_for
     pol = ["message 1 (accepted at its first attempt): declassified at an "
            "undocumented site: x at y"]
-    (policy_only,) = _ct_findings("ML-DSA", [], policy=pol)
-    assert "memcheck" not in policy_only and _rule_for(policy_only) == "PQV008"
-    (both,) = _ct_findings("ML-DSA", [_ct_leak()], policy=pol)
-    assert "declassification policy" in both and _rule_for(both) == "PQV014"
+    d = _ct_doc("ML-DSA", [], policy=pol)
+    (policy_only,) = d["findings"]
+    assert "memcheck" not in policy_only and d["finding_rules"] == ["PQV008"]
+    d = _ct_doc("ML-DSA", [_ct_leak()], policy=pol)
+    (both,) = d["findings"]
+    assert "declassification policy" in both and d["finding_rules"] == ["PQV014"]
     div = dict(_ct_leak("poly_compress", "secret operand of an integer division"),
                site="poly_compress+0x4a", operand="dividend", checked=3)
-    (division,) = _ct_findings("ML-KEM", [div])
-    assert _rule_for(division) == "PQV013", division
-    (unrun,) = _ct_findings("ML-KEM", [], failed={
+    d = _ct_doc("ML-KEM", [div])
+    (division,) = d["findings"]
+    assert d["finding_rules"] == ["PQV013"], division
+    d = _ct_doc("ML-KEM", [], failed={
         "decaps": "the run under memcheck failed: the driver failed (decaps, killed by SIGABRT)"})
-    assert "cannot verify" in unrun and _rule_for(unrun) == "PQV000", unrun
+    (unrun,) = d["findings"]
+    assert "cannot verify" in unrun and d["finding_rules"] == ["PQV000"], unrun
 
 
 @pytest.mark.parametrize("fn", ["poly_boundary_check", "skip_malformed", "KAT_seed"])
 @pytest.mark.parametrize("scheme", _CT_SCHEMES)
 def test_pqv014_whatever_the_function_is_called(scheme, fn):
-    """A finding ends with the library's function name, and a rule's needle
-    matches anywhere in it, first match wins. For ML-KEM, Classic McEliece and
-    FN-DSA, a name holding "boundary" filed a memcheck leak as a warning that a
-    boundary vector failed (PQV005), one holding "malformed" as a warning that
-    the run could not verify (PQV000), and one holding "KAT" as a known-answer
-    failure (PQV004)."""
-    from pq_verify.report import _rule_for
-    (found,) = _ct_findings(scheme, [_ct_leak(fn)])
-    assert fn in found and _rule_for(found) == "PQV014", (found, _rule_for(found))
+    """A finding ends with the library's function name. When findings were
+    routed by their text, a rule's needle matched anywhere in it, first match
+    wins: for ML-KEM, Classic McEliece and FN-DSA, a name holding "boundary"
+    filed a memcheck leak as a warning that a boundary vector failed (PQV005),
+    one holding "malformed" as a warning that the run could not verify
+    (PQV000), and one holding "KAT" as a known-answer failure (PQV004). The
+    builder names the rule now, whatever the name holds."""
+    d = _ct_doc(scheme, [_ct_leak(fn)])
+    assert d["findings"] and fn in d["findings"][0]
+    assert d["finding_rules"] == ["PQV014"], (d["findings"], d["finding_rules"])
 
 
-@pytest.mark.parametrize("needle, falls_to", [
-    ("secret-dependent behaviour under Valgrind memcheck",
-     {"ML-KEM": "PQV001", "Classic McEliece": "PQV001"}),
-    (": memcheck: ", {"FN-DSA": "PQV001", "ML-DSA": "PQV008"}),
-], ids=["ML-KEM and McEliece form", "ML-DSA and FN-DSA form"])
-def test_pqv014_without_a_needle_its_audits_fall_back(monkeypatch, needle, falls_to):
-    """The paired mutant: delete a needle and the audits it carries go back to
-    the rule they had before PQV014, and the routing test fails for them."""
+def test_every_rule_a_finding_can_be_filed_under_is_declared():
+    """Every finding carries its rule explicitly and add_finding refuses a
+    rule the registry does not define, so an undeclared rule cannot reach
+    a report (shown below with one planted)."""
     from pq_verify import report
-    monkeypatch.setattr(report, "_FINDING_MAP",
-                        tuple(e for e in report._FINDING_MAP if e[0] != needle))
-    got = {s: report._rule_for(_ct_findings(s, [_ct_leak()])[0]) for s in _CT_SCHEMES}
-    assert got == {s: falls_to.get(s, "PQV014") for s in _CT_SCHEMES}
-    for scheme in falls_to:
-        with pytest.raises(AssertionError):
-            _assert_pqv014(scheme, _CT_KINDS[0])
-
-
-def test_every_rule_a_finding_can_be_filed_under_is_declared(monkeypatch):
-    """to_sarif reads each finding's rule from RULES, so a needle whose rule is
-    not declared raises the first time a finding matches it (shown below
-    with one planted). This fails before any finding does."""
-    from pq_verify import report
-    named = {rule for _, rule in report._FINDING_MAP} | {report._rule_for("")}
-    assert named <= set(report.RULES), named - set(report.RULES)
-    monkeypatch.setattr(report, "_FINDING_MAP",
-                        (("undeclared", "PQV999"),) + report._FINDING_MAP)
-    with pytest.raises(KeyError):
-        report.to_sarif([{"name": "x.so", "findings": ["an undeclared finding"]}])
+    with pytest.raises(ValueError):
+        report.add_finding([], [], "PQV999", "an undeclared finding")
+    with pytest.raises(ValueError):
+        report.finding_pairs(["an undeclared finding"], ["PQV999"])
 
 
 def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
@@ -3671,6 +3672,7 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
                        "passed": doc["summary"]["checks_passed"],
                        "total": doc["summary"]["checks_total"],
                        "findings": doc["findings"],
+                       "finding_rules": doc["finding_rules"],
                        "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                      tool_version="test")
     run = json.loads(json.dumps(sarif))["runs"][0]
@@ -3782,8 +3784,7 @@ def test_kem_audit_fails_a_stage_no_vector_reached(tmp_path):
     # It said FINDINGS PRESENT; nothing was found, a stage was not checked.
     assert doc["status"] == "CANNOT VERIFY" and r["status"] == "CANNOT VERIFY"
     assert doc["findings"] == ["stage decaps: no NIST vector ran, so it was not checked"]
-    from pq_verify.report import _rule_for
-    assert _rule_for(doc["findings"][0]) == "PQV000"       # could not verify, not a fault
+    assert doc["finding_rules"][0] == "PQV000"       # could not verify, not a fault
 
 
 def test_kem_audit_counts_decaps_vectors_it_could_not_run(tmp_path):
@@ -3805,8 +3806,7 @@ def test_kem_audit_counts_decaps_vectors_it_could_not_run(tmp_path):
     assert doc["decaps_not_run"] == 1
     assert doc["findings"] == ["stage decaps: 1 vector(s) lack dk, c or k and were "
                                "not run, so they were not checked"]
-    from pq_verify.report import _rule_for
-    assert _rule_for(doc["findings"][0]) == "PQV000"
+    assert doc["finding_rules"][0] == "PQV000"
 
 
 @pytest.mark.parametrize("variant, ek, dk", [
@@ -6197,8 +6197,7 @@ def test_dsa_report_names_not_applicable_stages_and_first_failures():
     assert doc["stages"]["sigVerPure"]["via"] == "x_verify"
     assert "NIST tcId 7" in doc["findings"][0]
     assert doc["findings"][0].startswith("ML-DSA:")
-    from pq_verify.report import _rule_for
-    assert _rule_for(doc["findings"][0]) == "PQV008"
+    assert doc["finding_rules"][0] == "PQV008"
     none = to_json_dsa(None, param_set="ML-DSA-65", library="x.so")
     assert none["status"] == "CANNOT VERIFY" and not none["verified"]
 
@@ -6674,7 +6673,7 @@ def test_hbs_vendor_rows_and_mutants_are_well_formed_and_published():
 
 
 def test_hbs_audit_report_and_rule():
-    from pq_verify.report import to_json_hbs_audit, _rule_for
+    from pq_verify.report import to_json_hbs_audit
     doc = to_json_hbs_audit({"verified": False, "passed": 1, "total": 2,
                              "detail": {"LMS malformed": (1, 2)},
                              "failures": [{"stage": "LMS malformed", "case": "x: q = 2^h",
@@ -6683,7 +6682,7 @@ def test_hbs_audit_report_and_rule():
                             library="lib.so")
     assert doc["schema"] == "pq-verify/hbs-audit-result"
     assert doc["status"] == "FINDINGS PRESENT"
-    assert "q = 2^h" in doc["findings"][0] and _rule_for(doc["findings"][0]) == "PQV009"
+    assert "q = 2^h" in doc["findings"][0] and doc["finding_rules"][0] == "PQV009"
 
 
 # ----------------------------------------------------------------------
@@ -9772,7 +9771,6 @@ def test_harness_rows_are_pinned_and_published():
         "between the harness-audits markers")
 
 
-
 def test_harness_tool_checks_every_pinned_download(tmp_path):
     """A jar is used only if it has its pinned sha256, also when it was
     fetched by an earlier run."""
@@ -10271,7 +10269,8 @@ def test_reachability_note_and_pqv012_are_review_pointers_not_findings():
     assert len(notes) == 1 and notes[0]["rule"] == "PQV012" and notes[0]["fn"] == "poly_compress"
     assert report.sarif_notes_for_ct({"divisions": {"q": 1}}) == []   # nothing reachable -> nothing
     doc = report.to_sarif([{"name": "lib.so:ML-KEM-512", "passed": 1, "total": 1,
-                            "findings": ["ML-DSA: forged"], "notes_sarif": notes}],
+                            "findings": ["ML-DSA: forged"],
+                            "finding_rules": ["PQV008"], "notes_sarif": notes}],
                           tool_version="t")
     res = doc["runs"][0]["results"]
     levels = {r["ruleId"]: r["level"] for r in res}
@@ -14167,17 +14166,19 @@ def test_source_audit_report_counts_only_what_was_decided():
     result = {"source": "/s", "status": "FINDINGS PRESENT", "verified": False,
               "checks": [_sa_check("ntt", "ub"), reach, note, _sa_check("ntt", "conv", "TIMEOUT")],
               "exhaustive": _SA_EX_OK, "findings": ["source: ntt.c:89: a value does not fit"],
-              "notes": ["n"], "reason": None, "artifact": None}
+              "finding_rules": ["PQV010"], "notes": ["n"], "reason": None, "artifact": None}
     doc = to_json_source_audit(result)
     assert doc["schema"] == "pq-verify/source-audit-result" and not doc["verified"]
     assert doc["summary"]["checks_passed"] == 6 and doc["summary"]["checks_total"] == 7
-    sarif = to_sarif([{"name": "source", "findings": doc["findings"]}])
+    sarif = to_sarif([{"name": "source", "findings": doc["findings"],
+                       "finding_rules": doc["finding_rules"]}])
     hit = sarif["runs"][0]["results"][0]
     assert hit["ruleId"] == "PQV010"
     loc = hit["locations"][0]["physicalLocation"]
     assert loc["artifactLocation"]["uri"] == "ntt.c" and loc["region"]["startLine"] == 89
-    gone = to_json_source_audit(dict(result, status="CANNOT VERIFY", findings=[], reason="r"))
-    assert gone["findings"] == ["cannot verify: r"]
+    gone = to_json_source_audit(dict(result, status="CANNOT VERIFY", findings=[],
+                                     finding_rules=[], reason="r"))
+    assert gone["findings"] == ["cannot verify: r"] and gone["finding_rules"] == ["PQV000"]
 
 
 def test_source_audit_cli_gates_a_source_it_cannot_read(tmp_path, capsys):
@@ -15160,7 +15161,7 @@ def test_kem_audit_fails_a_key_check_no_vector_reached(tmp_path):
     and left out the key checks: vectors without them verified a library
     that was never asked to refuse an invalid key."""
     from pq_verify.core import pqverify_audit_kem
-    from pq_verify.report import to_json_kem, _rule_for
+    from pq_verify.report import to_json_kem
     so = _mlkem_ref_so(tmp_path)
     vd = _vector_dir(tmp_path, _KEM_AUDIT_FILES, drop=_kem_768_key_checks)
     with contextlib.redirect_stdout(io.StringIO()):
@@ -15172,7 +15173,7 @@ def test_kem_audit_fails_a_key_check_no_vector_reached(tmp_path):
     gone = [f for f in doc["findings"] if "no NIST vector ran" in f]
     assert gone == ["stage dkCheck: no NIST vector ran, so it was not checked",
                     "stage ekCheck: no NIST vector ran, so it was not checked"]
-    assert {_rule_for(f) for f in gone} == {"PQV000"}
+    assert {doc["finding_rules"][doc["findings"].index(f)] for f in gone} == {"PQV000"}
     with contextlib.redirect_stdout(io.StringIO()):          # the control
         full = pqverify_audit_kem(so, "ML-KEM-768", edge=False, accumulated=0,
                                   vector_dir=_vector_dir(tmp_path, _KEM_AUDIT_FILES, name="all"))
@@ -15182,7 +15183,7 @@ def test_kem_audit_fails_a_key_check_no_vector_reached(tmp_path):
 def test_dsa_audit_fails_a_stage_no_vector_reached(tmp_path):
     """Vectors without ML-DSA-65's sigVer groups: every sigVer stage vanished
     and the audit said VERIFIED (PQClean's ML-DSA-65 was 347/347 that way)."""
-    from pq_verify.report import to_json_dsa, _rule_for
+    from pq_verify.report import to_json_dsa
     path, keep = _dsa_shim(tmp_path)
     vd = _vector_dir(tmp_path, _DSA_FILES,
                      drop=lambda s, g: "sigVer" in s and g.get("parameterSet") == "ML-DSA-65")
@@ -15192,7 +15193,7 @@ def test_dsa_audit_fails_a_stage_no_vector_reached(tmp_path):
     doc = to_json_dsa(r, param_set="ML-DSA-65")
     assert doc["status"] == "CANNOT VERIFY"
     want = "ML-DSA: stage sigVerPure: no NIST vector ran, so it was not checked"
-    assert want in doc["findings"] and _rule_for(want) == "PQV000"
+    assert want in doc["findings"] and doc["finding_rules"][doc["findings"].index(want)] == "PQV000"
     assert doc["scope"]["complete"] is False
     full = _audit_shim(path, edge=False,                     # the control
                        vector_dir=_vector_dir(tmp_path, _DSA_FILES, name="all"))
@@ -15202,7 +15203,7 @@ def test_dsa_audit_fails_a_stage_no_vector_reached(tmp_path):
 def test_slhdsa_audit_fails_a_stage_no_vector_reached(tmp_path):
     """slhdsa-c's SLH-DSA-SHA2-128f without its sigVer groups was 103/103
     VERIFIED with "SCOPE: full: every case pq-verify has for this target ran"."""
-    from pq_verify.report import to_json_slhdsa_audit, _rule_for
+    from pq_verify.report import to_json_slhdsa_audit
     so = _slhdsa_oracle(tmp_path)
     vd = _vector_dir(tmp_path, _SLHDSA_FILES,
                      drop=lambda s, g: "sigVer" in s
@@ -15214,7 +15215,7 @@ def test_slhdsa_audit_fails_a_stage_no_vector_reached(tmp_path):
     assert doc["status"] == "CANNOT VERIFY"
     assert not doc["scope"]["complete"] and "not run" in doc["scope"]["statement"]
     want = "SLH-DSA: stage sigVerPure: no NIST vector ran, so it was not checked"
-    assert want in doc["findings"] and _rule_for(want) == "PQV000"
+    assert want in doc["findings"] and doc["finding_rules"][doc["findings"].index(want)] == "PQV000"
     full = _slhdsa_audit(so, vector_dir=_vector_dir(tmp_path, _SLHDSA_FILES, name="all"))
     assert full["verified"] is True and not _not_run(full["detail"])
 

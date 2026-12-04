@@ -198,43 +198,61 @@ RULES = {
                  "(PQV013), is neither a branch nor an address."),
         "level": "error",
     },
+    "PQV015": {
+        "name": "VerificationUnavailable",
+        "short": "A check the run was asked for did not run",
+        "full": ("The run was asked for this check and could not make it: "
+                 "its tools missing, its driver or its own self-test "
+                 "failing, a run that did not finish in time, or a library "
+                 "that does not offer what the check needs. The finding's "
+                 "text says why. It is not a pass, and not a finding about "
+                 "the library's behaviour; it is error level so that a check "
+                 "that did not run is never read as one that passed. "
+                 "pq-verify files here the constant-time check "
+                 "(--constant-time) of --audit-kem, --audit-dsa, --audit-fndsa "
+                 "and --audit-mceliece when it could not run for the library. "
+                 "A part of that check that could not be judged, like any "
+                 "other check that could not verify, is PQV000."),
+        "level": "error",
+    },
 }
 
-_FINDING_MAP = (
-    # Scheme prefixes first: a finding's own text may contain a later needle
-    # ("LMS malformed" holds "malformed", which means CannotVerify below).
-    ("secret-dependent division", "PQV013"),
-    # memcheck's own reports, a secret branch or address: ML-KEM's and Classic
-    # McEliece's findings say the first, ML-DSA's and FN-DSA's the second. They
-    # come before every generic needle, because the text ends with the
-    # library's function name: a name holding "boundary" or "malformed" would
-    # otherwise file the leak as a warning (PQV005, PQV000).
-    ("secret-dependent behaviour under Valgrind memcheck", "PQV014"),
-    (": memcheck: ", "PQV014"),
-    ("no NIST vector ran", "PQV000"),        # a stage no vector reached, any audit
-    ("ML-DSA:",     "PQV008"),
-    ("LMS/XMSS:",   "PQV009"),
-    ("source:",     "PQV010"),
-    ("stage containment", "PQV011"),
-    ("cannot verify", "PQV000"),
-    ("lack dk, c or k", "PQV000"),           # KEM vectors that could not be run
-    ("malformed",   "PQV000"),
-    ("response:",   "PQV006"),
-    ("hybrid:",     "PQV007"),
-    ("NTT:",        "PQV001"),
-    ("Freivalds",   "PQV002"),
-    ("Primitiv",    "PQV003"),
-    ("KAT",         "PQV004"),
-    ("boundary",    "PQV005"),
-    ("Boundary",    "PQV005"),
-)
+# Routing: a finding carries its rule. Each emitter names the rule at the
+# moment it formats the text, add_finding appends the two in lockstep, and
+# finding_pairs checks them wherever a report is assembled.
+#
+# Findings used to be routed by their text: a table of substrings, first
+# match wins, PQV001 when none matched. Its order was load-bearing ("LMS
+# malformed" holds "malformed"; an ML-DSA memcheck report begins "ML-DSA:"),
+# words a finding quotes from elsewhere -- a library's function name, a
+# vector's case, a reason -- could change its rule, and a new kind of
+# finding fell to PQV001 unnoticed. A report builder knows the kind when it
+# writes the words; the rule now travels with them.
 
 
-def _rule_for(finding_text):
-    for needle, rule in _FINDING_MAP:
-        if needle in finding_text:
-            return rule
-    return "PQV001"
+def add_finding(findings, finding_rules, rule, text):
+    """Append a finding and its rule in lockstep. An unknown rule raises: a
+    rule the registry above does not define is a pq-verify defect, not a
+    finding about the library."""
+    if rule not in RULES:
+        raise ValueError(f"add_finding: {rule!r} is not a rule in RULES")
+    findings.append(text)
+    finding_rules.append(rule)
+
+
+def finding_pairs(findings, finding_rules):
+    """The two findings arrays a report carries, checked: one rule per
+    finding, every rule in RULES. A caller that has one without the other --
+    a builder copying a result's findings but not its rules -- fails here,
+    loudly, rather than emitting a report whose SARIF ruleIds would have to
+    be guessed from the text."""
+    if len(findings) != len(finding_rules):
+        raise ValueError(f"{len(findings)} finding(s) carry "
+                         f"{len(finding_rules)} rule(s)")
+    for rule in finding_rules:
+        if rule not in RULES:
+            raise ValueError(f"a finding carries {rule!r}, which is not in RULES")
+    return findings, finding_rules
 
 
 # What this tool does not observe, stated as a field rather than left for the
@@ -340,6 +358,8 @@ def to_json(results, extra=None, artifact=None):
                 "checks_passed": r.get("passed"),
                 "checks_total": r.get("total"),
                 "findings": r.get("findings", []),
+                "finding_rules": finding_pairs(
+                    r.get("findings", []), r.get("finding_rules", []))[1],
                 "kat": r.get("kat"),
             }
             for r in results
@@ -395,6 +415,8 @@ def to_json_response(result):
         "groups": {k: {"passed": v[0], "answered": v[1], "total": v[2]}
                    for k, v in (result.get("detail") or {}).items()},
         "findings": result.get("findings", []),
+        "finding_rules": finding_pairs(
+            result.get("findings", []), result.get("finding_rules", []))[1],
     }
     return doc
 
@@ -460,10 +482,10 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
         doc["summary"] = {"checks_passed": 0, "checks_total": 0, "findings": 1}
         doc["stages"] = {}
         doc["symbols"] = {}
-        doc["findings"] = ["cannot verify: " + (
+        doc["findings"], doc["finding_rules"] = (["cannot verify: " + (
             reason or "the library exposes no derandomised keygen/encaps entry "
                      "points, so NIST's seeded vectors cannot be driven "
-                     "through it")]
+                     "through it")], ["PQV000"])
         return doc
     p, t = result.get("passed", 0), result.get("total", 0)
     # The audit's own status: CANNOT VERIFY when every failure is a check that
@@ -507,7 +529,11 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
         doc["decaps_not_run"] = result["decaps_not_run"]
     keycheck = result.get("keycheck") or {}
     doc["keycheck"] = keycheck
-    findings = []
+    # Every finding names its rule. The rows text routing filed PQV001
+    # through its fallback keep PQV001: rules of their own for this audit's
+    # conformance and edge-acceptance rows are separate work. The one row
+    # that changes is the constant-time check that could not run: PQV015.
+    findings, finding_rules = [], []
     edge = result.get("edge") or {}
     if edge:
         doc["edge"] = {"vectors": edge.get("vectors"),
@@ -525,57 +551,64 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
         if v[0] == v[1]:
             continue
         if k in _edge_msg:
-            findings.append(_edge_msg[k](v[0], v[1]))
+            add_finding(findings, finding_rules, "PQV001", _edge_msg[k](v[0], v[1]))
             continue
         if k == "accumulated":
-            findings.append("stage accumulated: " + (result.get("accumulated") or {}).get(
-                "detail", "CCTV accumulated vectors did not match"))
+            add_finding(findings, finding_rules, "PQV001", "stage accumulated: "
+                        + (result.get("accumulated") or {}).get(
+                            "detail", "CCTV accumulated vectors did not match"))
             continue
         if k.startswith("ct:"):
             ct = result.get("constant_time") or {}
             if "unavailable" in ct:
-                findings.append(f"constant time: requested but could not run ({ct['unavailable']})")
+                add_finding(findings, finding_rules, "PQV015",
+                            f"constant time: requested but could not run ({ct['unavailable']})")
             elif k[3:] in (ct.get("failed") or {}):
-                findings.append(f"stage {k}: cannot verify: {ct['failed'][k[3:]]}")
+                add_finding(findings, finding_rules, "PQV000",
+                            f"stage {k}: cannot verify: {ct['failed'][k[3:]]}")
             else:
                 op_leaks = (ct.get("leaks") or {}).get(k[3:], [])
                 divs = [l for l in op_leaks if l.get("site")]
                 rest = [l for l in op_leaks if not l.get("site")]
                 if rest or not divs:
                     where = "; ".join(f"{l['kind']} in {l['function']}" for l in rest)
-                    findings.append(f"stage {k}: secret-dependent behaviour under Valgrind "
-                                    f"memcheck: {where}")
+                    add_finding(findings, finding_rules, "PQV014",
+                                f"stage {k}: secret-dependent behaviour under Valgrind "
+                                f"memcheck: {where}")
                 for l in divs:          # one finding per division, each PQV013
-                    findings.append(
-                        f"stage {k}: secret-dependent division at {l['site']}: its "
-                        f"{l['operand']} carried secret bits in {l['count']} of the "
-                        f"{l['checked']} executions checked while secrets were live")
+                    add_finding(findings, finding_rules, "PQV013",
+                                f"stage {k}: secret-dependent division at {l['site']}: its "
+                                f"{l['operand']} carried secret bits in {l['count']} of the "
+                                f"{l['checked']} executions checked while secrets were live")
             continue
         if k == "bounds":
             from .bounds import finding as _bounds_finding
-            findings.append(_bounds_finding(result["bounds"]))
+            add_finding(findings, finding_rules, "PQV001", _bounds_finding(result["bounds"]))
             continue
         if k.startswith("not_run:"):
-            findings.append(f"stage {k[8:]}: no NIST vector ran, so it was not checked")
+            add_finding(findings, finding_rules, "PQV000",
+                        f"stage {k[8:]}: no NIST vector ran, so it was not checked")
             continue
         if k == "decapsSkipped":
-            findings.append(f"stage decaps: {v[1]} vector(s) lack dk, c or k and were "
-                            f"not run, so they were not checked")
+            add_finding(findings, finding_rules, "PQV000",
+                        f"stage decaps: {v[1]} vector(s) lack dk, c or k and were "
+                        f"not run, so they were not checked")
             continue
         m = keycheck.get(k)
         if m is None:
-            findings.append(f"stage {k}: {v[0]}/{v[1]} match NIST byte-for-byte")
+            add_finding(findings, finding_rules, "PQV001",
+                        f"stage {k}: {v[0]}/{v[1]} match NIST byte-for-byte")
             continue
         sec = "7.2" if k == "ekCheck" else "7.3"
         if m.get("accepted_invalid"):
-            findings.append(
-                f"stage {k}: accepted {m['accepted_invalid']} key(s) NIST marks "
-                f"invalid (FIPS 203 §{sec}); this API does not perform the "
-                f"input check, so every caller must")
+            add_finding(findings, finding_rules, "PQV001",
+                        f"stage {k}: accepted {m['accepted_invalid']} key(s) NIST marks "
+                        f"invalid (FIPS 203 §{sec}); this API does not perform the "
+                        f"input check, so every caller must")
         if m.get("rejected_valid"):
-            findings.append(
-                f"stage {k}: rejected {m['rejected_valid']} key(s) NIST marks valid")
-    doc["findings"] = findings
+            add_finding(findings, finding_rules, "PQV001",
+                        f"stage {k}: rejected {m['rejected_valid']} key(s) NIST marks valid")
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     doc["summary"]["findings"] = len(findings)
     return doc
 
@@ -596,7 +629,8 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
                    not_applicable={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (
-                       reason or "no ML-DSA entry point could be bound unambiguously")])
+                       reason or "no ML-DSA entry point could be bound unambiguously")],
+                   finding_rules=["PQV000"])
         return doc
     p, t = result.get("passed", 0), result.get("total", 0)
     doc["verified"] = bool(result.get("verified"))
@@ -631,28 +665,36 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
                        "failures": edge.get("failures", [])}
     if result.get("bounds"):
         doc["bounds"] = result["bounds"]
-    findings = []
+    findings, finding_rules = [], []
     acvp_fail = result.get("failures") or []
     edge_fail = edge.get("failures") or []
     for k, v in (result.get("detail") or {}).items():
         if k == "accumulated" and v[0] != v[1]:
-            findings.append("ML-DSA: stage accumulated: " + (result.get("accumulated") or {})
-                            .get("detail", "CCTV accumulated vectors did not match"))
+            add_finding(findings, finding_rules, "PQV008", "ML-DSA: stage accumulated: "
+                        + (result.get("accumulated") or {})
+                        .get("detail", "CCTV accumulated vectors did not match"))
             continue
         if k == "bounds":
             from .bounds import finding as _bounds_finding
-            findings.append("ML-DSA: " + _bounds_finding(result["bounds"]))
+            add_finding(findings, finding_rules, "PQV008",
+                        "ML-DSA: " + _bounds_finding(result["bounds"]))
             continue
         if k.startswith(_coverage.NOT_RUN):
-            findings.append("ML-DSA: " + _coverage.finding(k[len(_coverage.NOT_RUN):]))
+            add_finding(findings, finding_rules, "PQV000",
+                        "ML-DSA: " + _coverage.finding(k[len(_coverage.NOT_RUN):]))
             continue
         if k.startswith("ct:") and v[0] != v[1]:
             ct = ct or {}
+            # Both rows were PQV008 when findings were routed by text,
+            # through their "ML-DSA:" prefix. A constant-time check that was
+            # asked for and did not run is PQV015.
             if "cannot_verify" in ct:
-                findings.append(f"ML-DSA: constant time: cannot verify: {ct['cannot_verify']}")
+                add_finding(findings, finding_rules, "PQV015",
+                            f"ML-DSA: constant time: cannot verify: {ct['cannot_verify']}")
             elif "unavailable" in ct:
-                findings.append(f"ML-DSA: constant time: requested but could not run "
-                                f"({ct['unavailable']})")
+                add_finding(findings, finding_rules, "PQV015",
+                            f"ML-DSA: constant time: requested but could not run "
+                            f"({ct['unavailable']})")
             else:
                 op = k[3:]
                 leaks = "; ".join(f"{lk['kind']} in {lk['function']}"
@@ -664,7 +706,11 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
                 if pol:
                     parts.append(f"declassification policy: {pol[0]}"
                                  + (f" (and {len(pol) - 1} more)" if len(pol) > 1 else ""))
-                findings.append(f"ML-DSA: stage {k}: " + "; ".join(parts))
+                # a memcheck report makes it the leak rule, PQV014; the
+                # declassification policy's findings alone are ML-DSA's
+                # conformance rule, PQV008 (CONSTANT-TIME.md)
+                add_finding(findings, finding_rules, "PQV014" if leaks else "PQV008",
+                            f"ML-DSA: stage {k}: " + "; ".join(parts))
             continue
         if v[0] != v[1]:
             what = ("Wycheproof edge cases handled as specified" if k.startswith("edge:")
@@ -680,13 +726,14 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
                 where = ("" if first is None else
                          f"; first: {first['case']}: {first['detail']}" if "case" in first
                          else f"; first: NIST tcId {first['tcId']}: {first['detail']}")
-            findings.append(f"ML-DSA: stage {k}: {v[0]}/{v[1]} {what}{where}")
+            add_finding(findings, finding_rules, "PQV008",
+                        f"ML-DSA: stage {k}: {v[0]}/{v[1]} {what}{where}")
     for r in result.get("rng") or []:
-        findings.append(f"ML-DSA: randomness: {r}")
+        add_finding(findings, finding_rules, "PQV008", f"ML-DSA: randomness: {r}")
     if result.get("accumulated"):
         doc["accumulated"] = result["accumulated"]
     doc["failures"] = result.get("failures", [])
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     doc["summary"] = {"checks_passed": p, "checks_total": t,
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
@@ -758,7 +805,8 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
                    not_applicable={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (
-                       reason or "no FN-DSA entry point could be bound unambiguously")])
+                       reason or "no FN-DSA entry point could be bound unambiguously")],
+                   finding_rules=["PQV000"])
         return doc
     p, t = result.get("passed", 0), result.get("total", 0)
     doc["verified"] = bool(result.get("verified"))
@@ -788,28 +836,32 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
     doc["not_applicable"] = {k: {"count": v[0], "reason": v[1]}
                              for k, v in (result.get("not_applicable") or {}).items()}
     fails = result.get("failures") or []
-    findings = []
+    findings, finding_rules = [], []
     for k, v in (result.get("detail") or {}).items():
         if k.startswith("ct:") and v[0] != v[1]:
             from .ct_fndsa import describe
             ct = ct or {}
             if "unavailable" in ct:
-                findings.append(f"FN-DSA (draft): constant time: requested but could not "
-                                f"run ({ct['unavailable']})")
+                add_finding(findings, finding_rules, "PQV015",
+                            f"FN-DSA (draft): constant time: requested but could not "
+                            f"run ({ct['unavailable']})")
             elif k == "ct:cannot-verify":
-                findings.append("FN-DSA (draft): constant time: cannot verify: "
-                                + "; ".join(f"{describe(u)}: {u['why']}"
-                                            for u in ct.get("unjudged", [])[:3]))
+                add_finding(findings, finding_rules, "PQV000",
+                            "FN-DSA (draft): constant time: cannot verify: "
+                            + "; ".join(f"{describe(u)}: {u['why']}"
+                                        for u in ct.get("unjudged", [])[:3]))
             else:
-                findings.append("FN-DSA (draft): stage ct:sign: memcheck: "
-                                + "; ".join(describe(lk) for lk in ct.get("leaks", [])[:3]))
+                add_finding(findings, finding_rules, "PQV014",
+                            "FN-DSA (draft): stage ct:sign: memcheck: "
+                            + "; ".join(describe(lk) for lk in ct.get("leaks", [])[:3]))
             continue
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            findings.append(f"FN-DSA (draft): stage {k}: {v[0]}/{v[1]}{where}")
+            add_finding(findings, finding_rules, "PQV001",
+                        f"FN-DSA (draft): stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     # The emulated-arithmetic stages: their seed (to replay the inputs), the
     # functions they bound, and the check on pq-verify's own reference.
     doc["arithmetic"] = result.get("fpr")
@@ -835,7 +887,8 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
                    not_applicable={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (
-                       reason or "no SLH-DSA entry point could be bound unambiguously")])
+                       reason or "no SLH-DSA entry point could be bound unambiguously")],
+                   finding_rules=["PQV000"])
         return doc
     p, t = result.get("passed", 0), result.get("total", 0)
     doc["verified"] = bool(result.get("verified"))
@@ -852,21 +905,24 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
     fails = result.get("failures") or []
     if result.get("bounds"):
         doc["bounds"] = result["bounds"]
-    findings = []
+    findings, finding_rules = [], []
     for k, v in (result.get("detail") or {}).items():
         if k == "bounds":
             from .bounds import finding as _bounds_finding
-            findings.append("SLH-DSA: " + _bounds_finding(result["bounds"]))
+            add_finding(findings, finding_rules, "PQV001",
+                        "SLH-DSA: " + _bounds_finding(result["bounds"]))
             continue
         if k.startswith(_coverage.NOT_RUN):
-            findings.append("SLH-DSA: " + _coverage.finding(k[len(_coverage.NOT_RUN):]))
+            add_finding(findings, finding_rules, "PQV000",
+                        "SLH-DSA: " + _coverage.finding(k[len(_coverage.NOT_RUN):]))
             continue
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            findings.append(f"SLH-DSA: stage {k}: {v[0]}/{v[1]}{where}")
+            add_finding(findings, finding_rules, "PQV001",
+                        f"SLH-DSA: stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     doc["summary"] = {"checks_passed": p, "checks_total": t,
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
@@ -918,7 +974,8 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (
                        reason or "no Classic McEliece entry point could be bound "
-                                 "unambiguously")])
+                                 "unambiguously")],
+                   finding_rules=["PQV000"])
         return finalize(doc, {})
     p, t = result.get("passed", 0), result.get("total", 0)
     doc["calling_convention"] = result.get("abi")
@@ -930,7 +987,7 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
     doc["not_applicable"] = {k: {"count": v[0], "reason": v[1]}
                              for k, v in (result.get("not_applicable") or {}).items()}
     fails = result.get("failures") or []
-    findings = []
+    findings, finding_rules = [], []
     ct = result.get("constant_time")
     if ct:
         doc["constant_time"] = ct
@@ -946,29 +1003,34 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
     for k, v in (result.get("detail") or {}).items():
         if v[0] != v[1] and k.startswith("ct:"):
             if ct and "unavailable" in ct:
-                findings.append(f"constant time: requested but could not run "
-                                f"({ct['unavailable']})")
+                add_finding(findings, finding_rules, "PQV015",
+                            f"constant time: requested but could not run "
+                            f"({ct['unavailable']})")
             else:
                 where = "; ".join(f"{lk['kind']} in {lk['function']}"
                                   for lk in (ct or {}).get("leaks", {}).get(k[3:], []))
-                findings.append(f"Classic McEliece: stage {k}: secret-dependent behaviour "
-                                f"under Valgrind memcheck: {where}")
+                add_finding(findings, finding_rules, "PQV014",
+                            f"Classic McEliece: stage {k}: secret-dependent behaviour "
+                            f"under Valgrind memcheck: {where}")
         elif v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            findings.append(f"Classic McEliece: stage {k}: {v[0]}/{v[1]}{where}")
+            add_finding(findings, finding_rules, "PQV001",
+                        f"Classic McEliece: stage {k}: {v[0]}/{v[1]}{where}")
     outcomes = result.get("outcomes")
     if not isinstance(outcomes, dict):
         # A result without its stages' outcomes cannot be judged: it is not
         # read as a pass.
-        findings.append("cannot verify: the audit's result carries no stage outcomes")
+        add_finding(findings, finding_rules, "PQV000",
+                    "cannot verify: the audit's result carries no stage outcomes")
         outcomes = {}
     for s in sorted(s for s, o in outcomes.items()
                     if o == _NOT_RUN and s not in (result.get("detail") or {})):
-        findings.append(f"cannot verify: Classic McEliece: stage {s} was not run, "
-                        f"so it was not checked")
+        add_finding(findings, finding_rules, "PQV000",
+                    f"cannot verify: Classic McEliece: stage {s} was not run, "
+                    f"so it was not checked")
     doc["failures"] = fails
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     doc["summary"] = {"checks_passed": p, "checks_total": t,
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
@@ -977,7 +1039,8 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
     try:
         return finalize(doc, outcomes)
     except ValueError as exc:            # an outcome that is not one
-        doc["findings"].append(f"cannot verify: {exc}")
+        add_finding(doc["findings"], doc["finding_rules"], "PQV000",
+                    f"cannot verify: {exc}")
         doc["summary"]["findings"] = len(doc["findings"])
         return finalize(doc, {})
 
@@ -1020,7 +1083,8 @@ def to_json_hqc_audit(result, artifact=None, param_set=None, library=None, reaso
         doc.update(status="CANNOT VERIFY", verified=False, stages={}, symbols={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (
-                       reason or "no HQC decoder entry point could be bound unambiguously")])
+                       reason or "no HQC decoder entry point could be bound unambiguously")],
+                   finding_rules=["PQV000"])
         return doc
     p, t = result.get("passed", 0), result.get("total", 0)
     doc["verified"] = bool(result.get("verified"))
@@ -1036,14 +1100,15 @@ def to_json_hqc_audit(result, artifact=None, param_set=None, library=None, reaso
                          "via": (result.get("via") or {}).get(k)}
                      for k, v in (result.get("detail") or {}).items()}
     fails = result.get("failures") or []
-    findings = []
+    findings, finding_rules = [], []
     for k, v in (result.get("detail") or {}).items():
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            findings.append(f"HQC: stage {k}: {v[0]}/{v[1]}{where}")
+            add_finding(findings, finding_rules, "PQV001",
+                        f"HQC: stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     missing = doc["not_exported"]
     doc["summary"] = {"checks_passed": p, "checks_total": t, "findings": len(findings)}
     doc["scope"] = _scope(t, len(missing),
@@ -1077,16 +1142,21 @@ def to_json_harness_audit(result, artifact=None):
     doc["not_applicable"] = {k: {"count": v[0], "reason": v[1]}
                              for k, v in (result.get("not_applicable") or {}).items()}
     fails = result.get("failures") or []
-    findings = []
+    findings, finding_rules = [], []
     if result["status"] == "CANNOT VERIFY":
-        findings.append("cannot verify: " + (result.get("reason") or "nothing checked"))
+        add_finding(findings, finding_rules, "PQV000",
+                    "cannot verify: " + (result.get("reason") or "nothing checked"))
     for k, v in (result.get("detail") or {}).items():
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            findings.append(f"{result.get('parameter_set')}: stage {k}: {v[0]}/{v[1]}{where}")
+            # The contained worker's own stage, what its filter stopped or a
+            # process left behind, is PQV011; every other stage is PQV001.
+            add_finding(findings, finding_rules,
+                        "PQV011" if k == "containment" else "PQV001",
+                        f"{result.get('parameter_set')}: stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     doc["summary"] = {"checks_passed": result.get("passed", 0),
                       "checks_total": result.get("total", 0),
                       "not_applicable": result.get("not_applicable_total", 0),
@@ -1131,7 +1201,8 @@ def to_json_hbs_audit(result, artifact=None, library=None, reason=None):
         doc.update(status="CANNOT VERIFY", verified=False, stages={},
                    not_applicable={}, not_run={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
-                   findings=["cannot verify: " + (reason or "no pqv_hbs adapter")])
+                   findings=["cannot verify: " + (reason or "no pqv_hbs adapter")],
+                   finding_rules=["PQV000"])
         return doc
     p, t = result.get("passed", 0), result.get("total", 0)
     doc["verified"] = bool(result.get("verified"))
@@ -1148,14 +1219,15 @@ def to_json_hbs_audit(result, artifact=None, library=None, reason=None):
     doc["not_run"] = {k: {"count": v[0], "reason": v[1]}
                       for k, v in (result.get("not_run") or {}).items()}
     fails = result.get("failures") or []
-    findings = []
+    findings, finding_rules = [], []
     for k, v in (result.get("detail") or {}).items():
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
-            findings.append(f"LMS/XMSS: stage {k}: {v[0]}/{v[1]}"
-                            + (f"; first: {first['case']}: {first['detail']}" if first else ""))
+            add_finding(findings, finding_rules, "PQV009",
+                        f"LMS/XMSS: stage {k}: {v[0]}/{v[1]}"
+                        + (f"; first: {first['case']}: {first['detail']}" if first else ""))
     doc["failures"] = fails
-    doc["findings"] = findings
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
     doc["summary"] = {"checks_passed": p, "checks_total": t,
                       "not_applicable": result.get("not_applicable_total", 0),
                       "not_run": result.get("not_run_total", 0),
@@ -1201,10 +1273,16 @@ def to_json_source_audit(result):
     passed += sum(1 for n, c in ex_checks.items()
                   if not c["wrong"] and (ex.get("controls") or {}).get(n))
     total = len(checks) + len(ex_checks)
-    findings = list(result.get("findings") or [])
+    # The audit's findings and their rules, checked as pairs: a finding
+    # without its rule raises here rather than drop out of the report.
+    found, rules = finding_pairs(result.get("findings") or [],
+                                 result.get("finding_rules") or [])
+    findings, finding_rules = list(found), list(rules)
     if result["status"] == "CANNOT VERIFY":
-        findings.append("cannot verify: " + (result.get("reason") or "unknown"))
-    doc["findings"], doc["notes"] = findings, list(result.get("notes") or [])
+        add_finding(findings, finding_rules, "PQV000",
+                    "cannot verify: " + (result.get("reason") or "unknown"))
+    doc["findings"], doc["finding_rules"] = finding_pairs(findings, finding_rules)
+    doc["notes"] = list(result.get("notes") or [])
     doc["reason"] = result.get("reason")
     doc["summary"] = {"checks_passed": passed, "checks_total": total,
                       "findings": len(findings), "notes": len(doc["notes"])}
@@ -1303,12 +1381,17 @@ def to_json_hybrid(result):
          "detail": c.get("detail", "")}
         for c in result.get("checks", [])
     ]
-    doc["findings"] = result.get("findings", [])
+    doc["findings"], doc["finding_rules"] = finding_pairs(
+        result.get("findings", []), result.get("finding_rules", []))
     return doc
 
 
 def to_sarif(results, tool_version="unknown", source_root=None, artifact=None):
     """SARIF 2.1.0. GitHub Code Scanning renders this inline on pull requests.
+
+    Each result carries its findings and, one per finding, their rules
+    (`finding_rules`), as the report builders write them; a result without
+    them raises ValueError.
 
     A bound artifact is emitted as the run's `artifacts` entry with its
     sha-256, which is SARIF's own place for "this exact file was analysed".
@@ -1324,8 +1407,12 @@ def to_sarif(results, tool_version="unknown", source_root=None, artifact=None):
         loc_uri = name.split(":")[0] if ":" in name else name
         symbol = name.split(":", 1)[1] if ":" in name else None
 
-        for finding in r.get("findings", []):
-            rule_id = _rule_for(finding)
+        # One rule per finding, as the report's builder filed them: a report
+        # without them is a pq-verify defect, and finding_pairs raises rather
+        # than guess a rule from the text.
+        findings, rules = finding_pairs(r.get("findings") or [],
+                                        r.get("finding_rules") or [])
+        for finding, rule_id in zip(findings, rules):
             used.add(rule_id)
             msg = f"{finding}"
             if symbol:
