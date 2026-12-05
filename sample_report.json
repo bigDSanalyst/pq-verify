@@ -3,9 +3,9 @@
   "schema_version": "1.2",
   "tool": {
     "name": "pq-verify",
-    "version": "2.21.0"
+    "version": "2.22.0"
   },
-  "timestamp": "2026-11-28T17:08:53.241885+00:00",
+  "timestamp": "2026-12-05T04:09:44.936006+00:00",
   "summary": {
     "targets": 1,
     "checks_passed": 4,
@@ -44,32 +44,32 @@
     "loaded_objects": [
       {
         "path": "/home/user/pq-verify/build/libmlkem1024.so",
-        "inode": 836712,
+        "inode": 1107083,
         "sha256": "44fec74c0bfb833697d350465dfb0749b02504e865211e7cc21279389c2da60f"
       },
       {
-        "path": "/tmp/pqv-h3ro4qg9/libpqv_conformity.so",
-        "inode": 61,
+        "path": "/tmp/pqv-wqnvhcwg/libpqv_conformity.so",
+        "inode": 43,
         "sha256": "454a8b57d456201dbe521e8e2e9d4291d4a5da6f942a65125b600bb521816582"
       },
       {
-        "path": "/tmp/pqv-h3ro4qg9/libpqv_cubic.so",
-        "inode": 54,
+        "path": "/tmp/pqv-wqnvhcwg/libpqv_cubic.so",
+        "inode": 36,
         "sha256": "76aa5b0f486e2c0caa3fcdf9bc278ad2fd8f632a764a948cb5aa16c3e315a139"
       },
       {
-        "path": "/tmp/pqv-h3ro4qg9/libpqv_gf2.so",
-        "inode": 33,
+        "path": "/tmp/pqv-wqnvhcwg/libpqv_gf2.so",
+        "inode": 15,
         "sha256": "16155aac42a3b0ad93ac965201c3c82de8d800d70cb57e7f9a33a710d3e0da86"
       },
       {
-        "path": "/tmp/pqv-h3ro4qg9/libpqv_zq.so",
-        "inode": 40,
+        "path": "/tmp/pqv-wqnvhcwg/libpqv_zq.so",
+        "inode": 22,
         "sha256": "107a8bc3067916f4c2f50986033d0e1b4ce282018b7bc050678509a8fe66f283"
       },
       {
-        "path": "/tmp/pqv-h3ro4qg9/libpqv_zq32.so",
-        "inode": 47,
+        "path": "/tmp/pqv-wqnvhcwg/libpqv_zq32.so",
+        "inode": 29,
         "sha256": "f3e5e1b7897a7f33b9d30a03d4ba672b3711727fb7be48a3ec400d0f2e39da85"
       }
     ]

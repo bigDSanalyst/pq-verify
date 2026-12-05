@@ -3,7 +3,21 @@
 All notable changes to pq-verify. This project follows [semantic
 versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.22.0] — 2026-12-05
+
+A correctness and security release. Several of its fixes close a way
+pq-verify reported VERIFIED, or the Action published `verified=true`, for
+something it had not checked. An SLH-DSA verifier answering -1 for every
+forged signature passed `--audit-slhdsa`, 145/145. A liboqs build given
+vectors without the sigVer groups was VERIFIED with none of NIST's
+signature-verification vectors run. `tools/doctor.py` re-pinned and passed
+candidates no suite had verified. The Action published `verified=true` for
+a library it never audited, and, through an input holding a line break,
+for one with findings. Division reachability (`PQV012`) now says when it is
+a lower bound, and a library built with a version script can be audited.
+One addition: every report lists each finding's rule (`finding_rules`),
+which SARIF reads, and the constant-time check that could not run has a
+rule of its own, `PQV015`.
 
 ### Added
 
@@ -62,7 +76,9 @@ versioning](https://semver.org/spec/v2.0.0.html).
   slhdsa-c's parameter objects (`slh_dsa_sha2_128f`, ...: liboqs exports them
   through its `internal_api.patch`, and the pinned 0.16.0 build does) had no
   stage required at all: given vectors without the sigVer groups of the set,
-  its run was VERIFIED, though no verification had been checked. Those
+  its run was VERIFIED, though none of NIST's signature-verification vectors
+  had run: only round trips of its own pre-hash signatures, which a verifier
+  that accepts everything passes too. Those
   objects carry only the internal interface; the pure and pre-hash stages are
   now required as for any library, and that run is CANNOT VERIFY.
 - **Division reachability (`PQV012`) called itself exact when it was not.**
@@ -277,6 +293,12 @@ versioning](https://semver.org/spec/v2.0.0.html).
   allows, and shows the limit holds at zero. The filter allows `setrlimit`,
   and `prlimit64` on the worker itself; a rule could not refuse only a
   raise, since it sees the pointer, not the limit.
+- **A test of FN-DSA's exact polynomial products ran inside another
+  test.** Adding the sampler stage's tests (2.20.0) overwrote the first line
+  of `test_fndsa_zmul_is_exact_on_both_paths`, so its checks ran as the tail
+  of `test_sampler_shape_bins_and_its_normal_score`: a fault in `_zmul` was
+  reported as a sampler-bins failure, and a sampler-bins failure kept
+  `_zmul` from being checked. The test is restored, unchanged.
 - **LIMITS.md did not say whose word the contained audit's `bounds` stage
   is,** or what happens to a crash's core dump. The guard bytes are checked
   in the library's own process: a library that writes past a buffer and puts

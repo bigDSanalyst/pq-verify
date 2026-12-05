@@ -52,7 +52,9 @@ def test_slhdsa_audit_through_liboqs_without_internals_fails_a_stage_no_vector_r
     """A liboqs build that does not export slhdsa-c's parameter objects (nor
     slh_sign_internal and slh_verify_internal) still has the pure and
     pre-hash API. Given vectors without the sigVer groups of the set, its
-    run was VERIFIED: no verification at all had been checked."""
+    run was VERIFIED with none of NIST's signature-verification vectors run:
+    only round trips of its own pre-hash signatures, which a verifier that
+    accepts everything passes too."""
     from pq_verify.report import to_json_slhdsa_audit
     so = _slhdsa_oracle(tmp_path, flags=("-DPQVTEST_NO_INTERNAL",), shim="slhdsa_oqs_shim.c")
     vd = _vector_dir(tmp_path, _SLHDSA_FILES,
