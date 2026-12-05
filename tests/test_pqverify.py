@@ -29,7 +29,7 @@ def test_version():
     """One version, everywhere a report or a wheel states it."""
     import re
     from pq_verify.core import VERSION
-    assert pq_verify.__version__ == VERSION == "2.21.0"
+    assert pq_verify.__version__ == VERSION == "2.22.0"
     toml = (pathlib.Path(__file__).resolve().parent.parent / "pyproject.toml")
     if toml.exists():
         assert re.search(r'^version = "([^"]+)"', toml.read_text(), re.M).group(1) == VERSION
@@ -8917,6 +8917,9 @@ def test_sampler_shape_bins_and_its_normal_score():
                       (64, 156.641331877)):
         assert 5.93 < wilson_hilferty(exact, df) < 6.0, df
     assert abs(wilson_hilferty(48, 48) - (2 / (9 * 48)) ** 0.5) < 1e-12   # its mean: ~0
+
+
+def test_fndsa_zmul_is_exact_on_both_paths():
     """_zmul packs 64-bit slots with struct while every coefficient of the
     product is below 2^62, and otherwise takes the general packing: both
     must equal the schoolbook product, at the boundary and past it."""
