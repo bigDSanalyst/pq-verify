@@ -3,6 +3,15 @@
 All notable changes to pq-verify. This project follows [semantic
 versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **v2.22.0 has its own Zenodo deposit**,
+  [10.5281/zenodo.24860745](https://doi.org/10.5281/zenodo.24860745).
+  CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
+  name it, replacing v2.21.0's.
+
 ## [2.22.0] — 2026-12-05
 
 A correctness and security release. Several of its fixes close a way
