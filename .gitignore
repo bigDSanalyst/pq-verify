@@ -22,3 +22,7 @@ htmlcov/
 .pytest_cache/
 .lia.cache
 !pq_verify/coq/*.v
+
+# The GF(2) engine tests/fuzz_gf2_harness.c includes: written from
+# pq_verify/core.py by tests/gen_gf2_engine.py, never committed
+tests/gf2_bfpass_v1_pretty.c
