@@ -6,11 +6,26 @@ versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Changed
-
+- `pq_verify/core.py`: `solve_m4ri` in the GF(2) engine now uses bf-pass v1
+  (pivot discovery on simulated masks, pretty form; token-verified transform).
+  All other functions byte-identical to v2.22.0 (HEAD 1728a7c5).
+  Engine sha256 e66576bf5c9367f8c7ca6e865cc807fb51110e9015abf08535a5a0f5336a9124
 - **v2.22.0 has its own Zenodo deposit**,
   [10.5281/zenodo.24860745](https://doi.org/10.5281/zenodo.24860745).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
   name it, replacing v2.21.0's.
+
+### Added
+- `tests/fuzz_gf2_harness.c`: standalone fuzz harness for the GF(2) engine,
+  clean under gcc ASan+UBSan (5868 systems across 3 rounds), plus build-time
+  engine generation (`tests/gen_gf2_engine.py`, engine extracted from
+  `core.py` via ast) and CI coverage (`tests/test_gf2_fuzz.py`).
+
+### Validation
+- Colab record 2026-12-06 10:18 UTC: fuzz PASS (5868 systems, 3 rounds, gcc,
+  ASan+UBSan). Wall-clock comparisons from shared VMs are indicative only and
+  flag-dependent (bench compiled -O2; the engine ships -O3 -march=native);
+  does not set M4RI_THRESH — pinned-hardware re-measure pending.
 
 ## [2.22.0] — 2026-12-05
 

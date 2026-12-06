@@ -83,6 +83,12 @@ BANNER = f"""
 # ================================================================
 
 GF2_C = r"""
+/* gf2_bfpass_v1_pretty.c - pq-verify GF(2) engine, bf-pass v1 (pretty form).
+ * Base: pq_verify/core.py GF2_C at tag v2.22.0 (HEAD 1728a7c5), byte-identical
+ * except solve_m4ri. bf-pass v1: pivot discovery on simulated k-bit masks,
+ * pivot rows replayed to their pick-time state, ONE table pass per block for
+ * every non-pivot row. Token-identical (modulo whitespace/comments) to the
+ * one-line patch applied by gf2_m4ri_validation.ipynb cell 0.4. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -106,7 +112,88 @@ static inline double dtus(struct timespec*a,struct timespec*b){return(b->tv_sec-
 int gf2_init(GF2System*s,int nv){memset(s,0,sizeof(GF2System));if(nv<0||nv>GF2_MAX_VARS)return-1;s->num_variables=nv;s->num_limbs=(nv+63)/64;return 0;}
 int gf2_add_xor(GF2System*s,int*v,int nv,int p){if(s->num_equations>=GF2_MAX_EQS)return-1;int r=s->num_equations;memset(s->rows[r],0,sizeof(uint64_t)*GF2_ROW_LIMBS);for(int i=0;i<nv;i++){int var=v[i];if(var<0||var>=s->num_variables)return-2;s->rows[r][var/64]^=(1ULL<<(var%64));}s->parity[r]=p&1;s->num_equations++;return 0;}
 static void solve_direct(GF2System*sys,GF2Result*res){int n=sys->num_variables,m=sys->num_equations,nl=sys->num_limbs;int pr[GF2_MAX_VARS];memset(pr,-1,sizeof(int)*n);int cur=0,piv=0;for(int col=0;col<n&&cur<m;col++){int lb=col/64;uint64_t bt=1ULL<<(col%64);int p=-1;for(int r=cur;r<m;r++)if(sys->rows[r][lb]&bt){p=r;break;}if(p==-1)continue;if(p!=cur){rswp(sys->rows[cur],sys->rows[p],nl);int t=sys->parity[cur];sys->parity[cur]=sys->parity[p];sys->parity[p]=t;}pr[col]=cur;piv++;for(int r=0;r<m;r++){if(r==cur)continue;if(sys->rows[r][lb]&bt){rxor(sys->rows[r],sys->rows[cur],nl);sys->parity[r]^=sys->parity[cur];}}cur++;}res->satisfiable=1;for(int r=0;r<m;r++)if(rzero(sys->rows[r],nl)&&sys->parity[r]){res->satisfiable=0;break;}if(res->satisfiable){memset(res->assignment,0,sizeof(int)*n);for(int c=n-1;c>=0;c--){if(pr[c]==-1)continue;int r=pr[c],val=sys->parity[r];for(int c2=c+1;c2<n;c2++)if(sys->rows[r][c2/64]&(1ULL<<(c2%64)))val^=res->assignment[c2];res->assignment[c]=val&1;}}res->num_pivots=piv;res->num_free_vars=n-piv;memcpy(res->pivot_row,pr,sizeof(int)*n);res->used_m4ri=0;}
-static void solve_m4ri(GF2System*sys,GF2Result*res){int n=sys->num_variables,m=sys->num_equations,nl=sys->num_limbs,k=M4RI_K;int pr[GF2_MAX_VARS];memset(pr,-1,sizeof(int)*n);uint64_t T[64][GF2_ROW_LIMBS];int Tp[64];int cur=0,pivs=0,mblk=0;for(int ci=0;ci<n;ci+=k){int bk=(ci+k<=n)?k:(n-ci),bp=0;int bpr[8],bpc[8];for(int j=0;j<bk&&cur<m;j++){int col=ci+j,lb=col/64;uint64_t bt=1ULL<<(col%64);int p=-1;for(int r=cur;r<m;r++)if(sys->rows[r][lb]&bt){p=r;break;}if(p==-1)continue;if(p!=cur){rswp(sys->rows[cur],sys->rows[p],nl);int t=sys->parity[cur];sys->parity[cur]=sys->parity[p];sys->parity[p]=t;}for(int r=cur+1;r<m;r++)if(sys->rows[r][lb]&bt){rxor(sys->rows[r],sys->rows[cur],nl);sys->parity[r]^=sys->parity[cur];}pr[col]=cur;bpc[bp]=col;bpr[bp]=cur;bp++;pivs++;cur++;}if(bp==0)continue;for(int p=bp-1;p>=1;p--){int col=bpc[p],lb=col/64;uint64_t bt=1ULL<<(col%64);for(int p2=0;p2<p;p2++)if(sys->rows[bpr[p2]][lb]&bt){rxor(sys->rows[bpr[p2]],sys->rows[bpr[p]],nl);sys->parity[bpr[p2]]^=sys->parity[bpr[p]];}}mblk++;memset(T[0],0,sizeof(uint64_t)*GF2_ROW_LIMBS);Tp[0]=0;for(int mask=1;mask<(1<<bp);mask++){int hi=0;for(int b=bp-1;b>=0;b--)if(mask&(1<<b)){hi=b;break;}int prev=mask^(1<<hi);rcpy(T[mask],T[prev],nl);rxor(T[mask],sys->rows[bpr[hi]],nl);Tp[mask]=Tp[prev]^sys->parity[bpr[hi]];}int bs=bpr[0];for(int r=0;r<bs;r++){int idx=0;for(int p=0;p<bp;p++){int c=bpc[p];if(sys->rows[r][c/64]&(1ULL<<(c%64)))idx|=(1<<p);}if(idx==0)continue;rxor(sys->rows[r],T[idx],nl);sys->parity[r]^=Tp[idx];}}res->satisfiable=1;for(int r=0;r<m;r++)if(rzero(sys->rows[r],nl)&&sys->parity[r]){res->satisfiable=0;break;}if(res->satisfiable){memset(res->assignment,0,sizeof(int)*n);for(int c=n-1;c>=0;c--){if(pr[c]==-1)continue;int r=pr[c],val=sys->parity[r];for(int c2=c+1;c2<n;c2++)if(sys->rows[r][c2/64]&(1ULL<<(c2%64)))val^=res->assignment[c2];res->assignment[c]=val&1;}}res->num_pivots=pivs;res->num_free_vars=n-pivs;memcpy(res->pivot_row,pr,sizeof(int)*n);res->used_m4ri=1;res->m4ri_blocks=mblk;}
+static void solve_m4ri(GF2System *sys, GF2Result *res)
+{
+  int n=sys->num_variables, m=sys->num_equations, nl=sys->num_limbs, k=M4RI_K;
+  int pr[GF2_MAX_VARS]; memset(pr,-1,sizeof(int)*n);
+  uint64_t T[64][GF2_ROW_LIMBS]; int Tp[64];
+  unsigned char maskv[GF2_MAX_EQS], rplv[GF2_MAX_EQS];   /* +16KB stack; k<=6 fits a byte */
+  int cur=0, pivs=0, mblk=0;
+  /* bf-pass v1: discovery runs on simulated k-bit masks (the rows are not
+   * touched per-pivot any more, so the search cannot read raw block bits);
+   * pivot rows are replayed to the pick-time state; every other row gets ONE
+   * table pass per block. The sim costs ~n^2/4 mask-XORs, outside the
+   * row-XOR op model - wall-clock arbitrates on pinned hardware. */
+  for(int ci=0; ci<n; ci+=k){
+    int bk=(ci+k<=n)?k:(n-ci), bp=0, base=cur, sh=ci&63;
+    int bpr[8], bpc[8], pms[8];
+    for(int r=base; r<m; r++){                    /* extract this block's k bits */
+      uint64_t mv=sys->rows[r][ci>>6]>>sh;
+      if(sh+bk>64) mv|=sys->rows[r][(ci>>6)+1]<<(64-sh);
+      maskv[r]=(unsigned char)(mv&(((unsigned)1<<bk)-1)); rplv[r]=0;
+    }
+    for(int j=0; j<bk && cur<m; j++){
+      int p=-1;
+      for(int r=cur; r<m; r++) if((maskv[r]>>j)&1){ p=r; break; }
+      if(p==-1) continue;
+      if(p!=cur){
+        rswp(sys->rows[cur],sys->rows[p],nl);
+        int t=sys->parity[cur]; sys->parity[cur]=sys->parity[p]; sys->parity[p]=t;
+        unsigned char tm=maskv[cur]; maskv[cur]=maskv[p]; maskv[p]=tm;
+        unsigned char tr=rplv[cur]; rplv[cur]=rplv[p]; rplv[p]=tr;
+      }
+      pms[bp]=maskv[cur]; bpc[bp]=ci+j; bpr[bp]=cur; pr[ci+j]=cur;
+      bp++; pivs++; cur++;
+      for(int r=cur; r<m; r++) if((maskv[r]>>j)&1){ maskv[r]^=pms[bp-1]; rplv[r]|=(unsigned char)(1<<(bp-1)); }
+    }
+    if(bp==0) continue;
+    for(int i=1;i<bp;i++)                    /* replay: pivot rows -> pick-time state */
+      for(int h=0;h<i;h++)
+        if((rplv[bpr[i]]>>h)&1){ rxor(sys->rows[bpr[i]],sys->rows[bpr[h]],nl); sys->parity[bpr[i]]^=sys->parity[bpr[h]]; }
+    for(int p=bp-1;p>=1;p--){                    /* Jordan, later columns (unchanged) */
+      int col=bpc[p], lb=col/64; uint64_t bt=1ULL<<(col%64);
+      for(int p2=0;p2<p;p2++)
+        if(sys->rows[bpr[p2]][lb]&bt){ rxor(sys->rows[bpr[p2]],sys->rows[bpr[p]],nl); sys->parity[bpr[p2]]^=sys->parity[bpr[p]]; }
+    }
+    mblk++;
+    memset(T[0],0,sizeof(uint64_t)*GF2_ROW_LIMBS); Tp[0]=0;
+    for(int mask=1; mask<(1<<bp); mask++){
+      int hi=0; for(int b=bp-1;b>=0;b--) if(mask&(1<<b)){ hi=b; break; }
+      int prev=mask^(1<<hi);
+      rcpy(T[mask],T[prev],nl); rxor(T[mask],sys->rows[bpr[hi]],nl);
+      Tp[mask]=Tp[prev]^sys->parity[bpr[hi]];
+    }
+    int bs=bpr[0];
+    for(int r=0;r<bs;r++){                    /* rows above (unchanged) */
+      int idx=0;
+      for(int p=0;p<bp;p++){ int c=bpc[p]; if(sys->rows[r][c/64]&(1ULL<<(c%64))) idx|=(1<<p); }
+      if(idx==0) continue;
+      rxor(sys->rows[r],T[idx],nl); sys->parity[r]^=Tp[idx];
+    }
+    for(int r=cur;r<m;r++){                    /* rows below: ONE table pass */
+      int idx=0;
+      for(int p=0;p<bp;p++){ int c=bpc[p]; if(sys->rows[r][c/64]&(1ULL<<(c%64))) idx|=(1<<p); }
+      if(idx==0) continue;
+      rxor(sys->rows[r],T[idx],nl); sys->parity[r]^=Tp[idx];
+    }
+  }
+  res->satisfiable=1;                    /* tail: identical to v2.22.0 */
+  for(int r=0;r<m;r++)
+    if(rzero(sys->rows[r],nl)&&sys->parity[r]){ res->satisfiable=0; break; }
+  if(res->satisfiable){
+    memset(res->assignment,0,sizeof(int)*n);
+    for(int c=n-1;c>=0;c--){
+      if(pr[c]==-1) continue;
+      int r=pr[c], val=sys->parity[r];
+      for(int c2=c+1;c2<n;c2++)
+        if(sys->rows[r][c2/64]&(1ULL<<(c2%64))) val^=res->assignment[c2];
+      res->assignment[c]=val&1;
+    }
+  }
+  res->num_pivots=pivs; res->num_free_vars=n-pivs;
+  memcpy(res->pivot_row,pr,sizeof(int)*n);
+  res->used_m4ri=1; res->m4ri_blocks=mblk;
+}
 void gf2_solve(GF2System*sys,GF2Result*res){struct timespec t0,t1;clock_gettime(CLOCK_MONOTONIC,&t0);memset(res,0,sizeof(GF2Result));if(sys->num_variables<=M4RI_THRESH)solve_direct(sys,res);else solve_m4ri(sys,res);clock_gettime(CLOCK_MONOTONIC,&t1);res->solve_time_us=dtus(&t0,&t1);}
 int gf2_verify(const GF2System*s,const int*a){for(int i=0;i<s->num_equations;i++){int sum=0;for(int j=0;j<s->num_variables;j++){if(s->rows[i][j/64]&(1ULL<<(j%64)))sum^=a[j];}if(sum!=s->parity[i])return 0;}return 1;}
 void gf2_nullspace(const GF2System*sys,const GF2Result*res,GF2NullSpace*ns){
@@ -136,6 +223,7 @@ for(int j=0;j<n;j++)sol[j]^=ns->basis[fi][j];}}
 count++;}
 clock_gettime(CLOCK_MONOTONIC,&t1);
 return count;}
+
 """
 
 # ================================================================
