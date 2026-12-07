@@ -10,6 +10,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
   (pivot discovery on simulated masks, pretty form; token-verified transform).
   All other functions byte-identical to v2.22.0 (HEAD 1728a7c5).
   Engine sha256 e66576bf5c9367f8c7ca6e865cc807fb51110e9015abf08535a5a0f5336a9124
+- **v2.22.0 has its own Zenodo deposit**,
+  [10.5281/zenodo.24860745](https://doi.org/10.5281/zenodo.24860745).
+  CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
+  name it, replacing v2.21.0's.
 
 ### Added
 - `tests/fuzz_gf2_harness.c`: standalone fuzz harness for the GF(2) engine,
