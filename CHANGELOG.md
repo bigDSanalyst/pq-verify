@@ -14,8 +14,62 @@ versioning](https://semver.org/spec/v2.0.0.html).
   [10.5281/zenodo.24860745](https://doi.org/10.5281/zenodo.24860745).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
   name it, replacing v2.21.0's.
+- **Each SARIF finding has a fingerprint of its own: `pqVerifyFinding/v2`
+  replaces `pqVerifyFinding/v1`, so every open code-scanning alert from
+  pq-verify closes once and opens again as new.** A v1 fingerprint was the
+  result's name up to its first colon and the rule, `lib.so:PQV014`, with
+  the line added for a source finding. Distinct findings shared one: the
+  failing stages of a KEM audit, the mismatched cases of a response, the
+  failing checks of a hybrid transcript, the leaks of a constant-time run,
+  two wrong reductions in one source file. In the SARIF the test suite wrote
+  before this change, 64 of its 149 results shared their fingerprint with a
+  different finding in the same report. A v2 fingerprint is a hash of the
+  audited file's path, what was audited in it (a symbol, a parameter set, a
+  group), the rule, and the finding's key: what the finding is about (a
+  stage, a test case, a check, a function and a property), never a count, a
+  line or an offset. A finding keeps its fingerprint while its counts and
+  its line change, and no two findings in one report share one.
+- **A SARIF finding is located at the file that was audited.** `--audit-so`
+  located its findings at `ntt_<file name>`, a file that is nowhere (or,
+  where the scan could not run, at the path as typed), so two different
+  libraries named `libpqc.so` had the same locations and fingerprints; it is
+  the library's path now, and the symbol is in the fingerprint. The library
+  audits located a finding at the path as typed, so `build/lib.so`,
+  `./build/lib.so` and its absolute path were three targets for one file.
+  `--verify-response` and `--verify-hybrid` located theirs at the parameter
+  set or the group, the same for every vendor's file, and at `None` for a
+  file that could not be read; each is at its file now. The source audit
+  located a finding at its file's name alone (`clean/ntt.c` and `avx2/ntt.c`
+  were one `ntt.c`), or at `source` where the finding named no file; it is
+  at its own file and line now, and at the directory audited where it names
+  no file of it. A path under the working directory is written relative to
+  it, any other as a `file:` URI of its absolute path: a library built
+  outside the working directory is identified by that path, so one built
+  into a new temporary directory each run has new fingerprints each run.
+- **The SARIF message names what the subject is**: `(parameter set:
+  ML-KEM-768)`, `(group: X25519MLKEM768)`, `(symbol: ntt)`. Every subject
+  was a "symbol".
+- **`to_sarif` needs each result's `finding_keys`, and reads its `target`,
+  `subject` and `subject_label`.** A result without its keys raises
+  `ValueError`, as one without its rules does; a result without a `target`
+  is still located by its `name`. A source result's `finding_locations`
+  place each finding. With `source_root`, a location under it is written
+  relative to it with the `uriBaseId` `%SRCROOT%`, which the run now
+  declares in `originalUriBaseIds`: before, nothing passed `source_root`,
+  and a run that did named a base it never declared. `report.add_finding`
+  takes the key (`findings, finding_rules, finding_keys, rule, key, text`).
+  A report builder raises `ValueError` for a finding without its key, and
+  `finalize()` counts a report that carries keys but not one per finding as
+  disagreeing with itself, CANNOT VERIFY, as it counts one whose rules do
+  not pair.
 
 ### Added
+- **`finding_keys`: each finding's key**, beside `findings` and
+  `finding_rules`, one per finding and in the same order. Every audit's JSON
+  carries it, and so do the scan's, `--verify-response`'s and
+  `--verify-hybrid`'s. The source audit's also carries `finding_locations`:
+  each finding's `path` and `line` (`null` where the check names no line),
+  and `null` for the CANNOT VERIFY finding the report adds.
 - `tests/fuzz_gf2_harness.c`: standalone fuzz harness for the GF(2) engine,
   clean under gcc ASan+UBSan (5868 systems across 3 rounds), plus build-time
   engine generation (`tests/gen_gf2_engine.py`, engine extracted from

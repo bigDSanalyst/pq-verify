@@ -297,8 +297,8 @@ int32 by 23, and `caddq`, `decompose` and `poly_chknorm` build masks from a
 - **VERIFIED**: every check above passed.
 - **FINDINGS PRESENT**: undefined behaviour, an overflow in an NTT or the
   NTT-domain multiplication, a broken output bound, a wrong reduction or
-  rounding, or a zeta that is not the standard's. SARIF gives each one's file
-  and line.
+  rounding, or a zeta that is not the standard's. SARIF locates each one at
+  its file and, where the check names one, its line.
 - **CANNOT VERIFY**: `cbmc`, a compiler or, for ML-DSA, `z3` is missing, the
   layout is not one pq-verify knows, a function a check calls has no body in
   the files given, the source holds something that could change what a

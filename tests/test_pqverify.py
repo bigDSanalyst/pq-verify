@@ -858,7 +858,8 @@ from pq_verify.report import (
 )
 
 _SCAN = [{"name": "lib.so:ntt", "passed": 1, "total": 3,
-          "findings": ["NTT: layer 3 mismatch"], "finding_rules": ["PQV001"]}]
+          "findings": ["NTT: layer 3 mismatch"], "finding_rules": ["PQV001"],
+          "finding_keys": ["ntt"]}]
 
 
 def test_artifact_bound_is_the_file_digest(tmp_path):
@@ -3641,9 +3642,11 @@ def test_every_rule_a_finding_can_be_filed_under_is_declared():
     a report (shown below with one planted)."""
     from pq_verify import report
     with pytest.raises(ValueError):
-        report.add_finding([], [], "PQV999", "an undeclared finding")
+        report.add_finding([], [], [], "PQV999", "k", "an undeclared finding")
     with pytest.raises(ValueError):
         report.finding_pairs(["an undeclared finding"], ["PQV999"])
+    with pytest.raises(ValueError):
+        report.finding_triples(["an undeclared finding"], ["PQV999"], ["k"])
 
 
 def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
@@ -3652,7 +3655,9 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     (tools/vendor_audits.json, the PQClean clean row's first ct_mutants entry):
     memcheck's branch reports in poly_frommsg, once in Encaps and twice in
     Decaps, beside one of the input-check failures the same run reports.
-    Before PQV014 all three were PQV001, NttMismatch, under one fingerprint."""
+    Before PQV014 all three were PQV001, NttMismatch, under one fingerprint;
+    under pqVerifyFinding/v1 the two leaks still shared one, lib.so:PQV014.
+    Each is its own finding, with its own fingerprint."""
     import json
     from pq_verify.report import RULES, sarif_notes_for_ct, to_json_kem, to_sarif
     fn = "PQCLEAN_MLKEM768_CLEAN_poly_frommsg"
@@ -3668,30 +3673,55 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     leaks = [f"stage ct:{op}: secret-dependent behaviour under Valgrind memcheck: "
              f"branch on a secret in {fn}" for op in ("encaps", "decaps")]
     assert [f for f in doc["findings"] if f.startswith("stage ct:")] == leaks
-    sarif = to_sarif([{"name": "lib.so:ML-KEM-768",
-                       "passed": doc["summary"]["checks_passed"],
-                       "total": doc["summary"]["checks_total"],
-                       "findings": doc["findings"],
-                       "finding_rules": doc["finding_rules"],
-                       "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
-                     tool_version="test")
-    run = json.loads(json.dumps(sarif))["runs"][0]
+    def render():
+        return to_sarif([{"name": "lib.so:ML-KEM-768",
+                          "target": "lib.so", "subject": "ML-KEM-768",
+                          "subject_label": "parameter set",
+                          "passed": doc["summary"]["checks_passed"],
+                          "total": doc["summary"]["checks_total"],
+                          "findings": doc["findings"],
+                          "finding_rules": doc["finding_rules"],
+                          "finding_keys": doc["finding_keys"],
+                          "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
+                        tool_version="test")
+    run = json.loads(json.dumps(render()))["runs"][0]
     by_rule = {}
     for res in run["results"]:
         by_rule.setdefault(res["ruleId"], []).append(res)
     assert sorted(by_rule) == ["PQV001", "PQV014"]
-    # the leaks: error level, the message the finding's own text (raw), their own fingerprint
+    # the leaks: error level, the message the finding's own text (raw), each its own
+    # fingerprint, located at the library
     assert [r["message"]["text"] for r in by_rule["PQV014"]] == [
-        f"{f}  (symbol: ML-KEM-768)" for f in leaks]
+        f"{f}  (parameter set: ML-KEM-768)" for f in leaks]
     assert {r["level"] for r in by_rule["PQV014"]} == {"error"}
-    assert {r["partialFingerprints"]["pqVerifyFinding/v1"]
-            for r in by_rule["PQV014"]} == {"lib.so:PQV014"}
-    # the input-check failure keeps its rule and fingerprint
+    fps = [r["partialFingerprints"] for r in run["results"]]
+    assert all(set(fp) == {"pqVerifyFinding/v2"} for fp in fps), fps
+    assert len({fp["pqVerifyFinding/v2"] for fp in fps}) == len(run["results"]) == 3
+    assert {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            for r in run["results"]} == {"lib.so"}
+    # the input-check failure keeps its rule
     (conf,) = by_rule["PQV001"]
     assert conf["message"]["text"] == ("stage edgeEk: accepted 892 of 892 invalid "
                                        "encapsulation keys (Wycheproof/CCTV, FIPS 203 §7.2)"
-                                       "  (symbol: ML-KEM-768)")
-    assert conf["partialFingerprints"]["pqVerifyFinding/v1"] == "lib.so:PQV001"
+                                       "  (parameter set: ML-KEM-768)")
+    # and a second run of the same audit gives every finding the same fingerprint
+    assert [r["partialFingerprints"] for r in render()["runs"][0]["results"]] == fps
+    # each leak is keyed by its stage: once the Encaps leak is fixed, the
+    # Decaps leak keeps the fingerprint it had
+    assert [k for k in doc["finding_keys"] if k.startswith("ct:")] == [
+        "ct:encaps:leak", "ct:decaps:leak"]
+    decaps_fp = by_rule["PQV014"][1]["partialFingerprints"]
+    ct_fixed = dict(ct, stages={"encaps": (1, 1), "decaps": (0, 1)},
+                    leaks={"encaps": [], "decaps": ct["leaks"]["decaps"]})
+    doc = to_json_kem({"verified": False, "status": "FINDINGS PRESENT", "passed": 61,
+                       "total": 954,
+                       "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+                                  "edgeEk": (0, 892), "ct:encaps": (1, 1),
+                                  "ct:decaps": (0, 1)},
+                       "constant_time": ct_fixed}, param_set="ML-KEM-768", library="lib.so")
+    (left,) = [r for r in render()["runs"][0]["results"] if r["ruleId"] == "PQV014"]
+    assert left["message"]["text"].startswith("stage ct:decaps:")
+    assert left["partialFingerprints"] == decaps_fp
     # every result's rule is declared, PQV014 as RULES has it
     rules = {r["id"]: r for r in run["tool"]["driver"]["rules"]}
     assert set(rules) == set(by_rule)
@@ -10273,7 +10303,8 @@ def test_reachability_note_and_pqv012_are_review_pointers_not_findings():
     assert report.sarif_notes_for_ct({"divisions": {"q": 1}}) == []   # nothing reachable -> nothing
     doc = report.to_sarif([{"name": "lib.so:ML-KEM-512", "passed": 1, "total": 1,
                             "findings": ["ML-DSA: forged"],
-                            "finding_rules": ["PQV008"], "notes_sarif": notes}],
+                            "finding_rules": ["PQV008"], "finding_keys": ["stage:sigVer"],
+                            "notes_sarif": notes}],
                           tool_version="t")
     res = doc["runs"][0]["results"]
     levels = {r["ruleId"]: r["level"] for r in res}
@@ -14169,19 +14200,23 @@ def test_source_audit_report_counts_only_what_was_decided():
     result = {"source": "/s", "status": "FINDINGS PRESENT", "verified": False,
               "checks": [_sa_check("ntt", "ub"), reach, note, _sa_check("ntt", "conv", "TIMEOUT")],
               "exhaustive": _SA_EX_OK, "findings": ["source: ntt.c:89: a value does not fit"],
-              "finding_rules": ["PQV010"], "notes": ["n"], "reason": None, "artifact": None}
+              "finding_rules": ["PQV010"], "finding_keys": ["cbmc:ntt:ub:ntt.c:overflow"],
+              "notes": ["n"], "reason": None, "artifact": None}
     doc = to_json_source_audit(result)
     assert doc["schema"] == "pq-verify/source-audit-result" and not doc["verified"]
     assert doc["summary"]["checks_passed"] == 6 and doc["summary"]["checks_total"] == 7
+    # a result without a target, as before: the finding's file and line read from its words
     sarif = to_sarif([{"name": "source", "findings": doc["findings"],
-                       "finding_rules": doc["finding_rules"]}])
+                       "finding_rules": doc["finding_rules"],
+                       "finding_keys": doc["finding_keys"]}])
     hit = sarif["runs"][0]["results"][0]
     assert hit["ruleId"] == "PQV010"
     loc = hit["locations"][0]["physicalLocation"]
     assert loc["artifactLocation"]["uri"] == "ntt.c" and loc["region"]["startLine"] == 89
     gone = to_json_source_audit(dict(result, status="CANNOT VERIFY", findings=[],
-                                     finding_rules=[], reason="r"))
+                                     finding_rules=[], finding_keys=[], reason="r"))
     assert gone["findings"] == ["cannot verify: r"] and gone["finding_rules"] == ["PQV000"]
+    assert gone["finding_keys"] == ["cannot-verify"] and gone["finding_locations"] == [None]
 
 
 def test_source_audit_cli_gates_a_source_it_cannot_read(tmp_path, capsys):

@@ -11,6 +11,7 @@ asked for and could not run is PQV015, in each audit that has one.
 
 import ast
 import json
+import os
 import pathlib
 import re
 
@@ -57,18 +58,30 @@ def test_the_readme_lists_exactly_the_rules_there_are():
 # -- the pairs are enforced ----------------------------------------------------
 
 def test_add_finding_refuses_a_rule_the_registry_does_not_define():
-    findings, rules = [], []
+    findings, rules, keys = [], [], []
     with pytest.raises(ValueError):
-        report.add_finding(findings, rules, "PQV999", "x")
-    assert findings == [] and rules == []
+        report.add_finding(findings, rules, keys, "PQV999", "k", "x")
+    assert findings == [] and rules == [] and keys == []
+
+
+def test_add_finding_refuses_a_finding_without_a_key():
+    """A finding's key is its identity in SARIF (to_sarif): one that is not
+    a non-empty string is refused, and nothing is appended."""
+    for key in ("", None, 7, ["k"]):
+        findings, rules, keys = [], [], []
+        with pytest.raises(ValueError):
+            report.add_finding(findings, rules, keys, "PQV000", key, "cannot verify: x")
+        assert findings == [] and rules == [] and keys == [], key
 
 
 def test_add_finding_appends_in_lockstep():
-    findings, rules = [], []
-    report.add_finding(findings, rules, "PQV000", "cannot verify: x")
-    report.add_finding(findings, rules, "PQV006", "response: mismatch -- no")
+    findings, rules, keys = [], [], []
+    report.add_finding(findings, rules, keys, "PQV000", "cannot-verify", "cannot verify: x")
+    report.add_finding(findings, rules, keys, "PQV006", "case:g1:1",
+                       "response: mismatch -- no")
     assert findings == ["cannot verify: x", "response: mismatch -- no"]
     assert rules == ["PQV000", "PQV006"]
+    assert keys == ["cannot-verify", "case:g1:1"]
 
 
 def test_finding_pairs_rejects_one_rule_without_the_other():
@@ -78,11 +91,28 @@ def test_finding_pairs_rejects_one_rule_without_the_other():
         report.finding_pairs([], ["PQV000"])
 
 
+def test_finding_triples_rejects_a_finding_without_its_key():
+    with pytest.raises(ValueError):
+        report.finding_triples(["a finding"], ["PQV000"], [])
+    with pytest.raises(ValueError):
+        report.finding_triples([], [], ["k"])
+    with pytest.raises(ValueError):
+        report.finding_triples(["a finding"], ["PQV000"], [""])
+    with pytest.raises(ValueError):             # the rules are still checked
+        report.finding_triples(["a finding"], [], ["k"])
+    assert report.finding_triples(["a finding"], ["PQV000"], ["k"]) \
+        == (["a finding"], ["PQV000"], ["k"])
+
+
 def test_to_sarif_raises_on_an_unpaired_report():
     with pytest.raises(ValueError):
         report.to_sarif([{"name": "x.so", "findings": ["a finding"]}])
+    with pytest.raises(ValueError):             # its rule, but no key
+        report.to_sarif([{"name": "x.so", "findings": ["a finding"],
+                          "finding_rules": ["PQV000"]}])
     s = report.to_sarif([{"name": "x.so", "findings": ["a finding"],
-                          "finding_rules": ["PQV000"]}], tool_version="t")
+                          "finding_rules": ["PQV000"], "finding_keys": ["k"]}],
+                        tool_version="t")
     assert s["runs"][0]["results"][0]["ruleId"] == "PQV000"
 
 
@@ -98,9 +128,31 @@ def test_verdict_files_an_unpaired_report_as_a_pq_verify_defect():
     assert out["findings"][-1].startswith("cannot verify: ")
     assert "0 rule(s) for them" in out["findings"][-1]
     assert out["finding_rules"][-1] == "PQV000"
+    assert out["finding_keys"] == ["verdict:disagreement"]
     with pytest.raises(ValueError):
         report.to_sarif([{"name": "x.so", "findings": out["findings"],
-                          "finding_rules": out["finding_rules"]}])
+                          "finding_rules": out["finding_rules"],
+                          "finding_keys": out["finding_keys"]}])
+
+
+def test_verdict_files_a_report_whose_keys_do_not_match_its_findings():
+    """The same for a finding's key: a report that carries keys and lists a
+    different number of findings disagrees with itself."""
+    doc = {"stages": {"a": {"passed": 1, "total": 1}},
+           "findings": [], "finding_rules": [], "finding_keys": ["a key, no finding"],
+           "summary": {"checks_passed": 1, "checks_total": 1, "findings": 0}}
+    out = V.finalize(doc, {"a": "pass"})
+    assert out["status"] == "CANNOT VERIFY" and out["verified"] is False
+    assert "0 finding(s) listed, 1 key(s) for them" in out["findings"][-1]
+    assert out["finding_rules"] == ["PQV000"]
+    assert out["finding_keys"] == ["a key, no finding", "verdict:disagreement"]
+    # a report that carries no keys at all is judged on its rules alone
+    plain = V.finalize({"stages": {"a": {"passed": 0, "total": 1}},
+                        "findings": ["stage a: 0/1"], "finding_rules": ["PQV001"],
+                        "summary": {"checks_passed": 0, "checks_total": 1, "findings": 1}},
+                       {"a": "fail"})
+    assert plain["status"] == "FINDINGS PRESENT", plain["findings"]
+    assert plain["findings"] == ["stage a: 0/1"] and "finding_keys" not in plain
 
 
 # -- the source audit ----------------------------------------------------------
@@ -115,8 +167,12 @@ def test_source_audit_report_refuses_a_finding_without_its_rule():
               "artifact": None, "findings": ["source: ntt.c:89: a value does not fit"]}
     with pytest.raises(ValueError):
         to_json_source_audit(result)
-    doc = to_json_source_audit(dict(result, finding_rules=["PQV010"]))
+    with pytest.raises(ValueError):             # its rule, but no key
+        to_json_source_audit(dict(result, finding_rules=["PQV010"]))
+    doc = to_json_source_audit(dict(result, finding_rules=["PQV010"],
+                                    finding_keys=["exhaustive:ntt"]))
     assert doc["findings"] == result["findings"] and doc["finding_rules"] == ["PQV010"]
+    assert doc["finding_keys"] == ["exhaustive:ntt"] and doc["finding_locations"] == [None]
 
 
 def test_source_audit_files_every_finding_it_words_as_pqv010(tmp_path, monkeypatch):
@@ -140,11 +196,19 @@ def test_source_audit_files_every_finding_it_words_as_pqv010(tmp_path, monkeypat
     assert r["status"] == "FINDINGS PRESENT", r["reason"]
     assert len(r["findings"]) == 1 and "barrett_reduce: 2 of 9 wrong" in r["findings"][0]
     assert r["finding_rules"] == ["PQV010"]
+    assert r["finding_keys"] == ["exhaustive:barrett_reduce"]
+    assert r["finding_locations"] == [{"path": str(pathlib.Path(src) / "reduce.c"),
+                                       "line": None}]
     doc = to_json_source_audit(r)
     assert doc["findings"] == r["findings"] and doc["finding_rules"] == ["PQV010"]
-    sarif = to_sarif([{"name": "source", "findings": doc["findings"],
-                       "finding_rules": doc["finding_rules"]}], tool_version="t")
-    assert [x["ruleId"] for x in sarif["runs"][0]["results"]] == ["PQV010"]
+    sarif = to_sarif([{"target": src, "findings": doc["findings"],
+                       "finding_rules": doc["finding_rules"],
+                       "finding_keys": doc["finding_keys"],
+                       "finding_locations": doc["finding_locations"]}], tool_version="t")
+    [res] = sarif["runs"][0]["results"]
+    assert res["ruleId"] == "PQV010"
+    assert res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] \
+        == pathlib.Path(os.path.abspath(os.path.join(src, "reduce.c"))).as_uri()
 
 
 # -- a rule text routing read from a stage's name ------------------------------

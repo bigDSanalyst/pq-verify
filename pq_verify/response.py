@@ -685,6 +685,7 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
         "questions": 0, "answered": 0, "unanswered": 0, "not_asked": [],
         "passed": 0, "total": 0, "malformed": 0, "duplicates": [],
         "unknown": [], "detail": {}, "findings": [], "finding_rules": [],
+        "finding_keys": [],
         "implementation": None,
         "artifact": {"bound": False, "sha256": None,
                      "summary": "none — vendor-supplied response"},
@@ -694,7 +695,8 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
     }
 
     def _stop(msg):
-        add_finding(res["findings"], res["finding_rules"], "PQV000", "cannot verify: " + msg)
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                    "PQV000", "cannot-verify", "cannot verify: " + msg)
         DEGRADED["skipped_checks"].append("response verification")
         if verbose:
             _print(res)
@@ -825,8 +827,9 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
                     else:
                         if st == "malformed":
                             res["malformed"] += 1
-                        add_finding(res["findings"], res["finding_rules"],
+                        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
                                     "PQV000" if st == "malformed" else "PQV006",
+                                    f"case:{label}:{tc}",
                                     f"response: {label} tcId {tc} {st} — {note}")
                     continue
                 # Score only against fields the pinned answers actually carry
@@ -836,14 +839,16 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
                 fields = [f for f in g["answerFields"] if f in exp[tc]]
                 if not fields:
                     res["malformed"] += 1
-                    add_finding(res["findings"], res["finding_rules"], "PQV000",
+                    add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                                "PQV000", f"case:{label}:{tc}:no-expected",
                                 f"cannot verify: {label} tcId {tc} has no pinned "
                                 f"expected value to check against")
                     continue
                 for field in fields:
                     if field not in ans:
                         verdict = "malformed"
-                        add_finding(res["findings"], res["finding_rules"], "PQV000",
+                        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                                    "PQV000", f"case:{label}:{tc}:field:{field}:missing",
                                     f"response: {label} tcId {tc} malformed — missing "
                                     f"answer field {field!r}")
                         continue
@@ -851,8 +856,9 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
                     if st != "ok":
                         verdict = "malformed" if st == "malformed" else (
                             verdict if verdict == "malformed" else "mismatch")
-                        add_finding(res["findings"], res["finding_rules"],
+                        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
                                     "PQV000" if st == "malformed" else "PQV006",
+                                    f"case:{label}:{tc}:field:{field}",
                                     f"response: {label} tcId {tc} "
                                     f"{'malformed' if st == 'malformed' else 'mismatch'}"
                                     f" — {note}")
@@ -870,7 +876,8 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
 
     # ---- verdict ---------------------------------------------------------
     if res["unanswered"]:
-        add_finding(res["findings"], res["finding_rules"], "PQV000",
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                    "PQV000", "coverage:unanswered",
                     f"cannot verify: {res['unanswered']} of {res['questions']} "
                     f"questions unanswered — this response covers less than the prompt")
         DEGRADED["skipped_checks"].append(
@@ -878,7 +885,8 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
     gone = res["not_asked"]
     if gone:
         listed = gone[:_MAX_LISTED]
-        add_finding(res["findings"], res["finding_rules"], "PQV000",
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                    "PQV000", "coverage:not-asked",
                     f"cannot verify: {len(gone)} question group(s) the pinned bundle "
                     f"has for {param_set} were never asked: the vectors read lack them, "
                     f"or their answers ({', '.join(listed)}"
@@ -888,14 +896,16 @@ def verify_response(response_path, prompt_dir=None, vector_dir=None, live=False,
             f"bundle never asked)")
     if res["unknown"]:
         listed = res["unknown"][:_MAX_LISTED]
-        add_finding(res["findings"], res["finding_rules"], "PQV000",
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                    "PQV000", "coverage:unknown-tcids",
                     f"cannot verify: {len(res['unknown'])} answer(s) reference tcIds "
                     f"that are not in this prompt ({', '.join(listed)}"
                     f"{', …' if len(res['unknown']) > len(listed) else ''})")
 
     if res["duplicates"]:
         listed = res["duplicates"][:_MAX_LISTED]
-        add_finding(res["findings"], res["finding_rules"], "PQV006",
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"],
+                    "PQV006", "coverage:duplicates",
                     f"response: {len(res['duplicates'])} question(s) answered more "
                     f"than once ({', '.join(listed)}"
                     f"{', …' if len(res['duplicates']) > len(listed) else ''}) — two "

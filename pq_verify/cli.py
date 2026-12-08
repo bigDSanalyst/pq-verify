@@ -1133,7 +1133,8 @@ def _main(argv=None):
             print(f"  cannot verify {path}: {why}")
             scan_results = [{"name": f"{path}:{sym}", "passed": 0, "total": 0,
                              "findings": [f"cannot verify: {why}"],
-                             "finding_rules": ["PQV000"]}]
+                             "finding_rules": ["PQV000"],
+                             "finding_keys": ["cannot-verify"]}]
         elif out[0] == "input":
             # An unloadable file or a refused width/field mismatch is an input
             # error, not a verification outcome: say so and stop rather than
@@ -1143,6 +1144,10 @@ def _main(argv=None):
         else:
             _, scan_results, _full, _gaps = out
             scan_coverage = {"full": _full, "gaps": _gaps}
+        # SARIF locates and fingerprints the findings by the library's own
+        # path and the symbol, not the scan's display name (ntt_<basename>).
+        for _r in scan_results:
+            _r.update(target=path, subject=sym, subject_label="symbol")
 
     # Default: run the self-suite.
     selftest_results = None
@@ -1195,9 +1200,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_kem[0]}:{kem_ran}",
+                  "target": args.audit_kem[0], "subject": kem_ran,
+                  "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
                   "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=kem_artifact)
         # A KEM audit that found faults, or that could not run at all, must
@@ -1214,9 +1222,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_dsa[0]}:{dsa_ran}",
+                  "target": args.audit_dsa[0], "subject": dsa_ran,
+                  "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
                   "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=dsa_artifact)
         if doc.get("scope"):
@@ -1238,9 +1249,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_hbs}:LMS/XMSS",
+                  "target": args.audit_hbs, "subject": "LMS/XMSS",
+                  "subject_label": "schemes",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"]}],
                 tool_version=VERSION, artifact=hbsa_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1261,9 +1275,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_harness[0]}:{args.audit_harness[1]}",
+                  "target": (har_artifact or {}).get("path") or args.audit_harness[0],
+                  "subject": args.audit_harness[1], "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"]}],
                 tool_version=VERSION, artifact=har_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1284,9 +1301,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_contained[0]}:{args.audit_contained[1]}",
+                  "target": args.audit_contained[0],
+                  "subject": args.audit_contained[1], "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"]}],
                 tool_version=VERSION, artifact=doc["artifact"])
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1308,9 +1328,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_slhdsa[0]}:{sla_ran}",
+                  "target": args.audit_slhdsa[0], "subject": sla_ran,
+                  "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"]}],
                 tool_version=VERSION, artifact=sla_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1332,9 +1355,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_fndsa[0]}:{fna_ran}",
+                  "target": args.audit_fndsa[0], "subject": fna_ran,
+                  "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
                   "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=fna_artifact)
         if doc.get("scope"):
@@ -1357,9 +1383,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_mceliece[0]}:{mca_ran}",
+                  "target": args.audit_mceliece[0], "subject": mca_ran,
+                  "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
                   "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"],
                   "notes_sarif": sarif_notes_for_ct(doc.get("constant_time"))}],
                 tool_version=VERSION, artifact=mca_artifact)
         if doc.get("scope"):
@@ -1382,9 +1411,12 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{args.audit_hqc[0]}:{hqa_ran}",
+                  "target": args.audit_hqc[0], "subject": hqa_ran,
+                  "subject_label": "parameter set",
                   "passed": doc["summary"]["checks_passed"],
                   "total": doc["summary"]["checks_total"],
-                  "findings": doc["findings"], "finding_rules": doc["finding_rules"]}],
+                  "findings": doc["findings"], "finding_rules": doc["finding_rules"],
+                  "finding_keys": doc["finding_keys"]}],
                 tool_version=VERSION, artifact=hqa_artifact)
         if doc.get("scope"):
             print(f"  SCOPE: {doc['scope']['statement']}")
@@ -1404,10 +1436,14 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{response_result.get('parameter_set')}:response",
+                  "target": response_result.get("response_file"),
+                  "subject": response_result.get("parameter_set"),
+                  "subject_label": "parameter set",
                   "passed": response_result.get("passed", 0),
                   "total": response_result.get("total", 0),
                   "findings": response_result.get("findings", []),
-                  "finding_rules": response_result.get("finding_rules", [])}],
+                  "finding_rules": response_result.get("finding_rules", []),
+                  "finding_keys": response_result.get("finding_keys", [])}],
                 tool_version=VERSION, artifact=response_result.get("artifact"))
         # INCOMPLETE and CANNOT VERIFY are both "did not verify".
         if gate and not response_result["verified"]:
@@ -1421,10 +1457,13 @@ def _main(argv=None):
         if sarif_doc is None:
             sarif_doc = to_sarif(
                 [{"name": f"{hybrid_result.get('group')}:hybrid",
+                  "target": hybrid_result.get("transcript_file"),
+                  "subject": hybrid_result.get("group"), "subject_label": "group",
                   "passed": hybrid_result.get("passed", 0),
                   "total": hybrid_result.get("total", 0),
                   "findings": hybrid_result.get("findings", []),
-                  "finding_rules": hybrid_result.get("finding_rules", [])}],
+                  "finding_rules": hybrid_result.get("finding_rules", []),
+                  "finding_keys": hybrid_result.get("finding_keys", [])}],
                 tool_version=VERSION, artifact=hybrid_result.get("artifact"))
         # PARTIAL and CANNOT VERIFY are both "did not verify".
         if gate and not hybrid_result["verified"]:
@@ -1450,8 +1489,11 @@ def _main(argv=None):
         if json_doc is None:
             json_doc, reported = doc, "--audit-source"
         if sarif_doc is None:
-            sarif_doc = to_sarif([{"name": "source", "findings": doc["findings"],
-                                   "finding_rules": doc["finding_rules"]}],
+            sarif_doc = to_sarif([{"name": "source", "target": args.audit_source,
+                                   "findings": doc["findings"],
+                                   "finding_rules": doc["finding_rules"],
+                                   "finding_keys": doc["finding_keys"],
+                                   "finding_locations": doc["finding_locations"]}],
                                  tool_version=VERSION, artifact=doc["artifact"])
         if gate and not doc["verified"]:
             print(f"  FAILING: source audit {doc['status']}"

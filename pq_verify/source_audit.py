@@ -823,10 +823,46 @@ def _where(f):
     return f"{name}:{f['line']}" if f.get("line") else name
 
 
-def judge(src, checks, ex, scheme="ML-KEM"):
+def _inside(path, root):
+    """Whether path is root or under it."""
+    path, root = os.path.abspath(path), os.path.abspath(root)
+    try:
+        return os.path.commonpath([path, root]) == root
+    except ValueError:                  # on another drive
+        return False
+
+
+def judge(src, checks, ex, scheme="ML-KEM", keys=None, locations=None):
     """(findings, notes, cannot): what the runs show about the library. Each
-    finding is a defect in the C source, which the report files as PQV010."""
+    finding is a defect in the C source, which the report files as PQV010.
+
+    Given `keys` and `locations` lists, it appends to them in lockstep with
+    the findings: each finding's key (what it is about -- the check, the
+    function, the property and the file's name, never the line) and where it
+    is in the source ({"path", "line"}), for SARIF."""
     findings, notes, cannot = [], [], []
+
+    def located(name):
+        """The file CBMC or UBSan named, as a path, or None. CBMC names a file
+        as it was passed, src joined to it; UBSan's report is read for the
+        bare name; either is looked for in src first. A file in pq-verify's
+        own harness, or one that cannot be found, is None."""
+        for path in ([] if not name else [name] if os.path.isabs(name)
+                     else [os.path.join(src, name), name]):
+            if os.path.isfile(path):
+                return None if _inside(path, HARNESS) else path
+        return None
+
+    def found(text, key, name=None, line=None):
+        """A finding, its key, and its location: the file `name` and `line`,
+        or src, with no line, when that file is not the library's."""
+        findings.append(text)
+        if keys is not None:
+            keys.append(key)
+        if locations is not None:
+            path = located(name)
+            locations.append({"path": path or src, "line": line if path else None})
+
     expected = SCHEMES[scheme]["checks"]
     for r in checks:
         tag = f"{r['function']} ({r['profile']})"
@@ -843,14 +879,16 @@ def judge(src, checks, ex, scheme="ML-KEM"):
             continue
         for f in r["failed"]:
             where = _where(f)
+            key = (f"cbmc:{r['function']}:{r['profile']}:{f['class']}:"
+                   f"{os.path.basename(f.get('file') or '?')}:{f['text']}")
             if f["class"].startswith("undefined"):
-                findings.append(f"source: {where}: undefined behaviour or a broken bound in "
-                                f"{r['function']}: {f['text']}")
+                found(f"source: {where}: undefined behaviour or a broken bound in "
+                      f"{r['function']}: {f['text']}", key, f.get("file"), f.get("line"))
             elif r["contracts"]:
                 # with the reductions as contracts, a value that does not fit is
                 # the function's own arithmetic overflowing a coefficient
-                findings.append(f"source: {where}: a value does not fit its type in "
-                                f"{r['function']}: {f['text']}")
+                found(f"source: {where}: a value does not fit its type in "
+                      f"{r['function']}: {f['text']}", key, f.get("file"), f.get("line"))
             elif f["class"].startswith("defined"):
                 notes.append(f"{where}: {f['class']}, in {r['function']}'s path: {f['text']}")
             else:
@@ -873,14 +911,16 @@ def judge(src, checks, ex, scheme="ML-KEM"):
                           "narrowing conversion wrapping. The proofs hold only for one that does")
         if ex.get("ubsan_report"):
             at = re.search(r"([\w.-]+\.[ch]):(\d+):\d+: runtime error", ex["ubsan_report"])
-            findings.append(f"source: {at.group(1) + ':' + at.group(2) if at else 'the library'}"
-                            ": UBSan reported undefined behaviour in the exhaustive run: "
-                            f"{ex['ubsan_report'][:200]}")
+            found(f"source: {at.group(1) + ':' + at.group(2) if at else 'the library'}"
+                  ": UBSan reported undefined behaviour in the exhaustive run: "
+                  f"{ex['ubsan_report'][:200]}", "ubsan",
+                  at and at.group(1), at and int(at.group(2)))
         for name, c in ex["checks"].items():
             if c["wrong"]:
-                findings.append(f"source: {expected.get(name, 'the library')}: "
-                                f"{name}: {c['wrong']} of {c['cases']} wrong, first at "
-                                f"{c['first']}")
+                found(f"source: {expected.get(name, 'the library')}: "
+                      f"{name}: {c['wrong']} of {c['cases']} wrong, first at "
+                      f"{c['first']}", f"exhaustive:{name}",
+                      expected.get(name))
     return findings, notes, cannot
 
 
@@ -930,7 +970,8 @@ def pqverify_audit_source(src, includes=(), symbols=None, jobs=None, timeout=360
         if verbose:
             print(*a, flush=True)
     result = {"source": src, "status": "CANNOT VERIFY", "verified": False,
-              "findings": [], "finding_rules": [], "notes": [], "checks": [],
+              "findings": [], "finding_rules": [], "finding_keys": [],
+              "finding_locations": [], "notes": [], "checks": [],
               "exhaustive": None,
               "selftest": None, "layout": None, "tools": None, "reason": None,
               "artifact": artifact(src) if os.path.isdir(src) else None,
@@ -982,10 +1023,14 @@ def pqverify_audit_source(src, includes=(), symbols=None, jobs=None, timeout=360
     result["limits"]["parallel_gb"] = round(budget, 1)
     result["checks"] = _schedule(todo, one, jobs or min(3, os.cpu_count() or 1),
                                  lambda task: sc["jobs"][task[0]][4], budget)
-    findings, notes, cannot = judge(src, result["checks"], ex, layout["scheme"])
+    keys, locations = [], []
+    findings, notes, cannot = judge(src, result["checks"], ex, layout["scheme"],
+                                    keys=keys, locations=locations)
     result["findings"], result["notes"] = findings, notes
     # Every finding judge words is a defect in the C source: its rule is PQV010.
+    # Its key and location come from judge, in lockstep with the words.
     result["finding_rules"] = ["PQV010"] * len(findings)
+    result["finding_keys"], result["finding_locations"] = keys, locations
     # A finding stands on a check whose controls passed; what could not be
     # decided is still said, beside it.
     result["reason"] = "; ".join(cannot) or None
