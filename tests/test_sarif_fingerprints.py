@@ -77,12 +77,22 @@ def _of(doc, **extra):
 
 # -- the identity --------------------------------------------------------------
 
-def test_each_finding_carries_one_v2_fingerprint():
-    run = _run(_result(findings=[("PQV001", "stage:keyGen", "stage keyGen: 15/25")]))
-    [res] = run["results"]
-    assert list(res["partialFingerprints"]) == [FP] == ["pqVerifyFinding/v2"]
-    fp = res["partialFingerprints"][FP]
-    assert len(fp) == 32 and int(fp, 16) >= 0
+def test_each_finding_carries_its_identity_where_code_scanning_reads_it():
+    """GitHub code scanning reads one partial fingerprint, primaryLocationLineHash,
+    and its upload action computes one only for a result with a line in a
+    file of the checkout: a library audit's finding, located at the .so,
+    got none, and code scanning never read pqVerifyFinding/v1 or /v2. The
+    identity is written under both keys now, with one value."""
+    notes = [{"rule": "PQV012", "fn": "poly_compress", "text": "a"}]
+    run = _run(_result(findings=[("PQV001", "stage:keyGen", "stage keyGen: 15/25")],
+                       notes_sarif=notes))
+    assert [r["ruleId"] for r in run["results"]] == ["PQV001", "PQV012"]
+    for res in run["results"]:
+        fps = res["partialFingerprints"]
+        assert set(fps) == {FP, "primaryLocationLineHash"} and FP == "pqVerifyFinding/v2"
+        assert fps["primaryLocationLineHash"] == fps[FP]
+        assert len(fps[FP]) == 32 and int(fps[FP], 16) >= 0
+    assert report.GITHUB_FINGERPRINT_KEY == "primaryLocationLineHash"
 
 
 def test_distinct_findings_have_distinct_fingerprints():
@@ -473,6 +483,13 @@ def test_audit_so_tells_two_libraries_with_one_name_apart(tmp_path):
         assert [_where(r) for r in runs[name]["results"]] == \
             [_where(r) for r in runs["a"]["results"]], name
     assert all(r["message"]["text"].endswith("  (symbol: ntt)") for r in runs["a"]["results"])
+    # located at the .so with no line, so the upload action computes no
+    # primaryLocationLineHash for them: the one each carries is pq-verify's
+    for run in runs.values():
+        for r in run["results"]:
+            assert "region" not in r["locations"][0]["physicalLocation"], r
+            fps = r["partialFingerprints"]
+            assert fps["primaryLocationLineHash"] == fps[FP], fps
 
 
 def _seed_response():

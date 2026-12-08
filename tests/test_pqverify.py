@@ -3695,7 +3695,8 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
         f"{f}  (parameter set: ML-KEM-768)" for f in leaks]
     assert {r["level"] for r in by_rule["PQV014"]} == {"error"}
     fps = [r["partialFingerprints"] for r in run["results"]]
-    assert all(set(fp) == {"pqVerifyFinding/v2"} for fp in fps), fps
+    assert all(set(fp) == {"pqVerifyFinding/v2", "primaryLocationLineHash"}
+               and fp["primaryLocationLineHash"] == fp["pqVerifyFinding/v2"] for fp in fps), fps
     assert len({fp["pqVerifyFinding/v2"] for fp in fps}) == len(run["results"]) == 3
     assert {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
             for r in run["results"]} == {"lib.so"}
@@ -7517,7 +7518,8 @@ def _run_action_raw(tmp_path, pqv=None, **inputs):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("IN_", "GITHUB_"))}
     env.update({"IN_AUDIT": "", "IN_LIBRARY": "", "IN_PARAM_SET": "", "IN_SYMBOL": "",
                 "IN_ACVP": "true", "IN_SLHDSA": "false", "IN_HYBRID": "", "IN_FAIL": "true",
-                "IN_SARIF": "pq-verify.sarif", "IN_JSON": "pq-verify.json"})
+                "IN_SARIF": "pq-verify.sarif", "IN_JSON": "pq-verify.json",
+                "IN_CATEGORY": ""})
     env.update({f"IN_{k.upper()}": v for k, v in inputs.items()})
     env.update(PATH=f"{bindir}{os.pathsep}{env.get('PATH', '')}",
                PYTHONPATH=str(root), GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(summ))
@@ -7609,7 +7611,7 @@ def test_action_hybrid_verdict_comes_from_the_report(tmp_path, kem_vectors, fail
 _ACTION_INPUT_KW = {"audit": "audit", "library": "library", "param-set": "param_set",
                     "symbol": "symbol", "acvp": "acvp", "slhdsa": "slhdsa",
                     "hybrid-transcript": "hybrid", "fail-on-finding": "fail",
-                    "sarif-file": "sarif", "json-file": "json"}
+                    "sarif-file": "sarif", "json-file": "json", "category": "category"}
 _SET_VERIFIED = "\n::set-output name=verified::true\n"
 
 
@@ -7630,6 +7632,8 @@ _SET_VERIFIED = "\n::set-output name=verified::true\n"
     ("acvp", "true" + _SET_VERIFIED, {}),
     ("slhdsa", "siggen" + _SET_VERIFIED, {}),
     ("fail-on-finding", "true" + _SET_VERIFIED, {}),
+    # Handed to the upload action, which may log it.
+    ("category", "pq-verify" + _SET_VERIFIED, {}),
 ])
 def test_action_refuses_an_input_with_a_line_break(tmp_path, name, value, others):
     """An input with a line break ended the line the Action echoed it on, and
@@ -7691,6 +7695,68 @@ def test_every_action_input_is_checked_for_a_line_break():
     _, install = _action_script("    - name: Install pq-verify")
     check = install.index("case \"$PQV_VERSION\" in\n  *$'\\n'*|*$'\\r'*)")
     assert check < install.index("python -m pip"), install
+
+
+def _action_steps():
+    """action.yml's steps, as {name: the step's text}, read as text: CI need
+    not have a YAML parser. A comment above a step ends the step before it."""
+    import re
+    root = pathlib.Path(__file__).resolve().parent.parent
+    if not (root / "action.yml").exists():
+        pytest.skip("no action.yml in this layout")
+    steps = (root / "action.yml").read_text().split("\n  steps:\n", 1)[1]
+    return {re.match(r"    - name: (.*)", block).group(1): block
+            for block in re.split(r"\n(?=    - name: )", steps)
+            if block.startswith("    - name: ")}
+
+
+def test_action_uploads_with_no_category_unless_it_is_given_one():
+    """Code scanning refuses a second upload from one tool under one category
+    in a workflow run, and the Action uploaded with no category from a step
+    that cannot fail the job: a job that ran the Action twice lost the second
+    audit's SARIF without a word. A `category` input goes to an upload step
+    of its own; with none, the upload is the one it always was. A failed
+    upload, either way, is said in a warning."""
+    import re
+    steps = _action_steps()
+    plain = steps["Upload SARIF to code scanning"]
+    named = steps["Upload SARIF to code scanning, under its category"]
+    warn = steps["Say so when the SARIF did not reach code scanning"]
+    pin = ("uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea"
+           " # v4.39.4")
+    for block in (plain, named):
+        assert pin in block and "continue-on-error: true" in block, block
+        assert "sarif_file: ${{ inputs.sarif-file }}" in block, block
+        assert ("steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''"
+                in block), block
+    # with no category, the upload as it was, under none; with one, passed on
+    assert re.search(r"\n      id: upload\n", plain) and "inputs.category == ''" in plain
+    assert "category" not in plain.split("\n      with:\n", 1)[1], plain
+    assert re.search(r"\n      id: upload-category\n", named) and "inputs.category != ''" in named
+    assert "        category: ${{ inputs.category }}\n" in named, named
+    # either upload failing is said, and the script takes nothing from an input
+    cond = re.search(r"\n      if: (.*)\n", warn).group(1)
+    assert "steps.upload.outcome == 'failure'" in cond, cond
+    assert "steps.upload-category.outcome == 'failure'" in cond, cond
+    assert "${{" not in warn.split("run: |", 1)[1], warn
+
+
+def test_action_warning_for_a_failed_upload_is_one_workflow_command(tmp_path):
+    """The step that says an upload failed writes one line the runner acts on,
+    a warning, naming the cause it can name and saying the verdict stands."""
+    import os, shutil, subprocess
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("no bash")
+    _, script = _action_script("    - name: Say so when the SARIF did not reach code scanning")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("IN_", "GITHUB_"))}
+    p = subprocess.run([bash, "-c", script], cwd=tmp_path, env=env, capture_output=True,
+                       text=True, timeout=60)
+    commands = _runner_commands(p.stdout + p.stderr)
+    assert p.returncode == 0 and [c for c, _ in commands] == ["warning title=pq-verify"], (
+        p.returncode, commands)
+    assert "did not reach code scanning" in commands[0][1]
+    assert "'category'" in commands[0][1] and "do not depend on the upload" in commands[0][1]
 
 
 def test_action_install_refuses_a_version_with_a_line_break(tmp_path):
