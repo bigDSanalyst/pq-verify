@@ -60,9 +60,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
 - **Expect pq-verify's open code-scanning alerts to close once and open
   again as new.** Each finding reaches code scanning with an identity it did
   not carry before, and many findings' locations changed (both above).
-  GitHub's SARIF documentation, on tracking alerts across runs: "If the
-  filepaths differ for the same result, each time there is a new analysis a
-  new alert will be created, and the old one will be closed."
+  GitHub's "SARIF support for code scanning", in its "Consistent filepaths"
+  section: "If the filepaths differ for the same result, each time there is
+  a new analysis a new alert will be created, and the old one will be
+  closed."
 - **The SARIF message names what the subject is**: `(parameter set:
   ML-KEM-768)`, `(group: X25519MLKEM768)`, `(symbol: ntt)`. Every subject
   was a "symbol".
