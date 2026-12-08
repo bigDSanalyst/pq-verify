@@ -332,7 +332,7 @@ reference chain:
 | `hybrid-transcript` | — | transcript to check against RFC 10024 (see `--emit-hybrid-prompt`) |
 | `fail-on-finding` | `true` | fail the step on any result that did not verify; `false` reports only |
 | `sarif-file`, `json-file` | `pq-verify.sarif`, `pq-verify.json` | where the library audit's SARIF 2.1.0 and JSON reports go |
-| `category` | — | the code-scanning category the SARIF is uploaded under. Empty uploads it with none, as earlier releases did; give each step its own when a job runs the Action more than once (below) |
+| `category` | — | the code-scanning category the SARIF is uploaded under. Empty passes none to the upload action, as earlier releases did, which then derives one from the workflow and the job; give each step its own when a job runs the Action more than once (below) |
 | `version` | the Action's own release | the pq-verify to install. By default the release the Action belongs to, so a workflow pinned to a release keeps that release's pq-verify (from v2.17.0; v2.16.0 and earlier install the newest). `latest` installs the newest release on PyPI at every run, so the code that audits your library can change without your workflow changing; a version such as `2.22.0` installs that release; and `git:<ref>` installs a ref from source |
 
 Outputs: `verified` (true only if every task that ran verified; with
@@ -342,7 +342,10 @@ with `verified` false), `findings`, `sarif-file`.
 Code scanning takes one SARIF upload per tool and category in a workflow
 run. GitHub's documentation: "if you try to upload multiple SARIF files for
 the same tool and category in a single GitHub Actions workflow run, the
-misconfiguration is detected and the run will fail". So when a job runs the
+misconfiguration is detected and the run will fail". The upload action files
+an upload given no `category` under one it derives from the workflow file and
+the job, so every pq-verify step in a job that sets none shares one, and it
+aborts the second of them before sending anything. So when a job runs the
 Action more than once, give each step a `category` of its own. The upload
 step does not fail the job when the upload fails (a repository without code
 scanning, or a pull request from a fork, cannot upload); the step after it

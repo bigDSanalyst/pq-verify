@@ -96,14 +96,18 @@ versioning](https://semver.org/spec/v2.0.0.html).
 - **A job that ran the Action twice lost the second audit's SARIF without a
   word.** Code scanning refuses a second upload from one tool under one
   category in a workflow run ("the misconfiguration is detected and the run
-  will fail", GitHub's documentation on uploading SARIF). The Action
-  uploaded with no category, from a step that does not fail the job, so the
-  second upload failed and nothing said so. A `category` input now goes to
-  an upload step of its own; with none, the upload is the one it always was,
-  under no category, so a workflow that sets none keeps uploading under the
-  category it always had. A failed upload, with a category or without, now
-  ends in a warning that the SARIF did not reach code scanning. The verdict
-  and the Action's outputs never depended on the upload, and do not.
+  will fail", GitHub's documentation on uploading SARIF). The Action passed
+  no category to the upload action, which files such an upload under one it
+  derives from the workflow and the job, so two pq-verify steps in one job
+  shared it, and the action aborts the second ("only one run of the
+  codeql/analyze or codeql/upload-sarif actions is allowed per job per
+  tool/category"), from a step that does not fail the job: nothing said so.
+  A `category` input now goes to an upload step of its own; with none, the
+  upload is made as it always was, passing no category, so a workflow that
+  sets none keeps the derived category it always had. A failed upload, with
+  a category or without, now ends in a warning that the SARIF did not reach
+  code scanning. The verdict and the Action's outputs never depended on the
+  upload, and do not.
 
 ### Validation
 - Colab record 2026-12-06 10:18 UTC: fuzz PASS (5868 systems, 3 rounds, gcc,

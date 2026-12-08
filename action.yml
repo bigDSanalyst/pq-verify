@@ -75,9 +75,10 @@ inputs:
   category:
     description: >
       The code-scanning category the SARIF is uploaded under. Empty (the
-      default) uploads it with none, as earlier releases did. Code scanning
-      refuses a second upload from one tool under one category in a workflow
-      run, so when a job runs this Action more than once, give each step a
+      default) passes none to the upload action, as earlier releases did, and
+      it files the upload under a category it derives from the workflow and
+      the job. It aborts a second upload from one tool under one category in a
+      job, so when a job runs this Action more than once, give each step a
       category of its own.
     required: false
     default: ''
@@ -337,8 +338,10 @@ runs:
 
     # Code scanning takes one upload per tool and category in a workflow run
     # ("the misconfiguration is detected and the run will fail", GitHub's
-    # documentation on uploading SARIF). With no `category` the upload is made
-    # as it always was, with none; with one, by the second step.
+    # documentation on uploading SARIF), and the upload action files an upload
+    # given no category under one it derives from the workflow and the job.
+    # With no `category` input the upload is made as it always was, passing
+    # none; with one, by the second step.
     - name: Upload SARIF to code scanning
       id: upload
       if: always() && inputs.category == '' && steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''

@@ -104,9 +104,10 @@ jobs:
                   | "\(.created_at) \(.ref) \(.commit_sha) \(.results_count) result(s)"' | tee found.txt
           test -s found.txt
 
-      # The Action again in this job. Code scanning refuses a second upload
-      # from one tool under one category in a workflow run, so this one
-      # reaches it only under a category of its own.
+      # The Action again in this job. The upload action files an upload given
+      # no category under one it derives from the workflow and the job, and
+      # aborts a second upload from one tool under one category in a job, so
+      # this one reaches code scanning only under a category of its own.
       - name: "The Action again in this job, under a category of its own"
         id: again
         uses: ./   # zizmor: ignore[self-repository] the Action as checked out at the commit under test
@@ -121,7 +122,7 @@ jobs:
           category: pq-verify-action-selftest-again
 
       # Each analysis's category is printed: the first upload's is the one
-      # the upload action gives an upload with none.
+      # the upload action derives, given none, from the workflow and the job.
       - name: Both of this job's SARIF uploads reached code scanning
         env:
           GH_TOKEN: ${{ github.token }}

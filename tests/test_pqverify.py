@@ -7710,13 +7710,14 @@ def _action_steps():
             if block.startswith("    - name: ")}
 
 
-def test_action_uploads_with_no_category_unless_it_is_given_one():
-    """Code scanning refuses a second upload from one tool under one category
-    in a workflow run, and the Action uploaded with no category from a step
-    that cannot fail the job: a job that ran the Action twice lost the second
-    audit's SARIF without a word. A `category` input goes to an upload step
-    of its own; with none, the upload is the one it always was. A failed
-    upload, either way, is said in a warning."""
+def test_action_passes_no_category_unless_it_is_given_one():
+    """The upload action files an upload given no category under one it
+    derives from the workflow and the job, and aborts a second upload from
+    one tool under one category in a job. The Action passed none, from a step
+    that cannot fail the job, so a job that ran the Action twice lost the
+    second audit's SARIF without a word. A `category` input goes to an upload
+    step of its own; with none, the upload is the one it always was, passing
+    no category. A failed upload, either way, is said in a warning."""
     import re
     steps = _action_steps()
     plain = steps["Upload SARIF to code scanning"]
@@ -7729,7 +7730,8 @@ def test_action_uploads_with_no_category_unless_it_is_given_one():
         assert "sarif_file: ${{ inputs.sarif-file }}" in block, block
         assert ("steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''"
                 in block), block
-    # with no category, the upload as it was, under none; with one, passed on
+    # with no category input, the upload as it was, passing none; with one,
+    # passed on
     assert re.search(r"\n      id: upload\n", plain) and "inputs.category == ''" in plain
     assert "category" not in plain.split("\n      with:\n", 1)[1], plain
     assert re.search(r"\n      id: upload-category\n", named) and "inputs.category != ''" in named
