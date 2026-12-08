@@ -8187,7 +8187,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
     from .report import add_finding
     for nm, func, sig in to_audit:
         random.seed(42)
-        p = 0; t = 0; findings, finding_rules = [], []
+        p = 0; t = 0; findings, finding_rules, finding_keys = [], [], []
 
         print("=" * 70)
         print(f"  AUDITING: {nm}  [{sig}]")
@@ -8199,7 +8199,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
             ok = match == len(ref_z); t += 1; p += ok
             print(f"\n  {_OK if ok else _BAD} Twiddle factors: {match}/{len(ref_z)} match FIPS")
             if not ok:
-                add_finding(findings, finding_rules, "PQV001",
+                add_finding(findings, finding_rules, finding_keys, "PQV001", "twiddle",
                             f"Twiddle: {match}/{len(ref_z)}")
                 R_mod_q = pow(2, 16, q) if q < 65536 else pow(2, 32, q)
                 if all(i >= len(zetas) or zetas[i] == (ref_z[i] * R_mod_q) % q for i in range(len(ref_z))):
@@ -8221,7 +8221,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
         # Every check that fails names itself: a failure only in the count
         # left the banner and the report's verdict to the checks that did.
         if not ok:
-            add_finding(findings, finding_rules, "PQV003",
+            add_finding(findings, finding_rules, finding_keys, "PQV003", "primitivity",
                         f"Primitivity: zeta^{_e1} = {_z1}, zeta^{_e2} = {_z2} "
                         f"mod {q}; a {bits}-layer {_shape} transform needs "
                         f"1 and {q - 1}")
@@ -8261,7 +8261,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
         if not ok and mm:
             if mm[1] >= 0: print(f"     poly {mm[0]}, coeff [{mm[1]}]: got {mm[2]}, expected {mm[3]}")
             else: print(f"     Error: {mm[2]}")
-            add_finding(findings, finding_rules, "PQV001",
+            add_finding(findings, finding_rules, finding_keys, "PQV001", "ntt",
                         f"NTT: {nf}/100 wrong")
 
         # Freivalds: probabilistic check that y == NTT(x) via r.y == (NTT^T r).x.
@@ -8324,12 +8324,13 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
                       f"check the output ({_why}) after {done} of 100 polynomials, "
                       f"{ff} failures{_raised}. Counted, not passed.")
             if ff:          # a failure it found stands, whatever stopped it after
-                add_finding(findings, finding_rules, "PQV002",
+                add_finding(findings, finding_rules, finding_keys, "PQV002", "freivalds",
                             f"Freivalds: {ff}{_raised}" + (
                                 f"; the engine could not check the rest ({_why})"
                                 if _why else ""))
             elif _why:
-                add_finding(findings, finding_rules, "PQV000",
+                add_finding(findings, finding_rules, finding_keys, "PQV000",
+                            "freivalds:cannot-verify",
                             f"Freivalds: cannot verify: the {_eng_lbl} engine "
                             f"could not check the output ({_why})")
         else:
@@ -8360,7 +8361,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
               f"{kat.get('random_fails')} random + {kat.get('boundary_fails')} "
               f"boundary mismatches")
         if not ok:
-            add_finding(findings, finding_rules, "PQV004",
+            add_finding(findings, finding_rules, finding_keys, "PQV004", "kat",
                         f"KAT: {kat.get('random_fails')} random + "
                         f"{kat.get('boundary_fails')} boundary mismatches "
                         f"vs the CRT definition")
@@ -8390,7 +8391,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
             ok = cf == 0; t += 1; p += ok
             print(f"  {_OK if ok else _BAD} CP round-trip: 100 cycles, {cf} failures")
             if not ok:
-                add_finding(findings, finding_rules, "PQV001",
+                add_finding(findings, finding_rules, finding_keys, "PQV001", "cp:round-trip",
                             f"CP round-trip: cp_remove did not recover {cf} of "
                             f"100 polynomials through cp_apply")
             ci = 0
@@ -8411,7 +8412,7 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
             ok = ci == 0; t += 1; p += ok
             print(f"  {_OK if ok else _BAD} NTT->CP->unCP: 100 trials, {ci} failures")
             if not ok:
-                add_finding(findings, finding_rules, "PQV001",
+                add_finding(findings, finding_rules, finding_keys, "PQV001", "cp:ntt-cp-uncp",
                             f"NTT->CP->unCP: cp_remove did not recover {ci} of "
                             f"100 NTT outputs through cp_apply")
 
@@ -8425,7 +8426,8 @@ def pqverify_scan(*targets, ns=None, scheme=None, q=None, zeta=None):
             print(f"  {nm}: {p}/{t} \u2705 VERIFIED")
         print(f"  {'='*60}\n")
         results.append({'name': nm, 'passed': p, 'total': t, 'findings': findings,
-                        'finding_rules': finding_rules, 'kat': kat})
+                        'finding_rules': finding_rules,
+                        'finding_keys': finding_keys, 'kat': kat})
 
     # Run leakage analysis if any NTT was audited
     if results:

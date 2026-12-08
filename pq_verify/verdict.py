@@ -99,7 +99,8 @@ def disagreements(doc, outcomes, status):
     """Where a report's own fields disagree with its outcomes and status:
     a stage's counts against its outcome, a stage without an outcome, the
     summary's counts against the stages', the findings listed against the
-    status, and the findings against their rules. Empty when they agree."""
+    status, and the findings against their rules and, where the report
+    carries them, their keys. Empty when they agree."""
     out = []
     stages = doc.get("stages") or {}
     for stage, v in stages.items():
@@ -126,6 +127,10 @@ def disagreements(doc, outcomes, status):
     if len(listed) != len(rules):
         out.append(f"{len(listed)} finding(s) listed, "
                    f"{len(rules)} rule(s) for them")
+    keys = doc.get("finding_keys")
+    if keys is not None and len(listed) != len(keys):
+        out.append(f"{len(listed)} finding(s) listed, "
+                   f"{len(keys)} key(s) for them")
     if status == VERIFIED and listed:
         out.append(f"verified with {len(listed)} finding(s) listed")
     if status != VERIFIED and not listed:
@@ -148,6 +153,7 @@ def finalize(doc, outcomes, findings=False):
             "cannot verify: the report disagrees with its own checks ("
             + "; ".join(problems) + "), a pq-verify defect"]
         doc["finding_rules"] = list(doc.get("finding_rules") or []) + ["PQV000"]
+        doc["finding_keys"] = list(doc.get("finding_keys") or []) + ["verdict:disagreement"]
         if isinstance(doc.get("summary"), dict) and "findings" in doc["summary"]:
             doc["summary"]["findings"] = len(doc["findings"])
     doc["status"], doc["verified"] = status, verified

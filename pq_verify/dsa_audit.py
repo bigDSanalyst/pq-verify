@@ -299,6 +299,7 @@ class VendorDSA:
             raise ValueError(f"unknown ABI {self.abi!r}")
         self.name = _os.path.basename(self.path)
         self.rng_findings = []
+        self.rng_keys = []
         self._fn = {}
         for role, s in self.sym.items():
             if s and role != 'rng':
@@ -392,6 +393,7 @@ class VendorDSA:
         over = self._rng.overrun()
         left = self._rng.unused()
         if over or left:
+            self.rng_keys.append(what)
             self.rng_findings.append(
                 f"{what}: drew {want + over - left} random byte(s), FIPS 204 "
                 f"calls for {want}")
@@ -1100,7 +1102,8 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
             'detail': tally, 'not_applicable': {k: list(x) for k, x in na.items()},
             'not_applicable_total': na_all, 'via': via, 'abi': v.abi,
             'harness': v.has('rng'), 'failures': failures,
-            'rng': list(v.rng_findings), 'edge': edge_res, 'library': v.path,
+            'rng': list(v.rng_findings), 'rng_keys': list(v.rng_keys),
+            'edge': edge_res, 'library': v.path,
             'accumulated': acc_res, 'constant_time': ct_res, 'bounds': bounds,
             'vectors': _vector_label(_local, *dirs),
             'symbols': {k: s for k, s in v.sym.items() if s}}

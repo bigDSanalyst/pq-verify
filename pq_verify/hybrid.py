@@ -674,15 +674,15 @@ class _Res(object):
 
     def __init__(self):
         self.checks = []
-        self.findings, self.finding_rules = [], []
+        self.findings, self.finding_rules, self.finding_keys = [], [], []
 
     def ok(self, name, detail=""):
         self.checks.append({"name": name, "passed": True, "detail": detail})
 
     def fail(self, name, detail):
         self.checks.append({"name": name, "passed": False, "detail": detail})
-        add_finding(self.findings, self.finding_rules, "PQV007",
-                    f"hybrid: {name} — {detail}")
+        add_finding(self.findings, self.finding_rules, self.finding_keys, "PQV007",
+                    f"check:{name}", f"hybrid: {name} — {detail}")
 
     def skip(self, name, reason):
         """Not run because the transcript did not supply what it needs."""
@@ -750,13 +750,14 @@ def verify_hybrid(transcript_path, verbose=True):
         "transcript_file": transcript_path, "transcript_sha256": None,
         "implementation": None, "status": "CANNOT VERIFY", "verified": False,
         "passed": 0, "total": 0, "skipped": 0, "not_applicable": 0,
-        "checks": [], "findings": [], "finding_rules": [], "layout": {},
+        "checks": [], "findings": [], "finding_rules": [], "finding_keys": [],
+        "layout": {},
         "artifact": _artifact_field({}),
     }
 
     def _stop(msg):
-        add_finding(res["findings"], res["finding_rules"], "PQV000",
-                    f"cannot verify: {msg}")
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"], "PQV000",
+                    "cannot-verify", f"cannot verify: {msg}")
         DEGRADED["skipped_checks"].append(f"hybrid transcript ({msg})")
         if verbose:
             _print(res)
@@ -806,7 +807,9 @@ def verify_hybrid(transcript_path, verbose=True):
     st_ok, st_total, st_bad = selftest()
     if st_ok != st_total:
         for b in st_bad:
-            add_finding(res["findings"], res["finding_rules"], "PQV000",
+            # keyed by the vector, not by the wrong value it gave ("...: got 1a2b…")
+            add_finding(res["findings"], res["finding_rules"], res["finding_keys"], "PQV000",
+                        f"selftest:{b.split(': got ', 1)[0]}",
                         f"cannot verify: pq-verify's own reference "
                         f"failed its published vectors — {b}")
         DEGRADED["skipped_checks"].append("hybrid reference self-test")
@@ -1067,7 +1070,8 @@ def verify_hybrid(transcript_path, verbose=True):
     # ---- verdict ---------------------------------------------------------
     p, t = r.tally()
     res["checks"] = r.checks
-    res["findings"], res["finding_rules"] = r.findings, r.finding_rules
+    res["findings"], res["finding_rules"], res["finding_keys"] = (
+        r.findings, r.finding_rules, r.finding_keys)
     res["passed"], res["total"] = p, t
     res["skipped"] = sum(1 for c in r.checks
                          if c.get("kind") == "no_input")
@@ -1075,7 +1079,8 @@ def verify_hybrid(transcript_path, verbose=True):
                                 if c.get("kind") == "not_applicable")
     if t == 0:
         res["status"] = "CANNOT VERIFY"
-        add_finding(res["findings"], res["finding_rules"], "PQV000",
+        add_finding(res["findings"], res["finding_rules"], res["finding_keys"], "PQV000",
+                    "nothing-checkable",
                     "cannot verify: the transcript supplied nothing this group can be "
                     "checked against")
     elif p < t:

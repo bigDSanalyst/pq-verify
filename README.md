@@ -384,6 +384,17 @@ security tooling a team already runs rather than in a terminal someone has to
 read. AWS Security Hub takes its own format (ASFF), so it needs a
 SARIF-to-ASFF conversion step.
 
+Each SARIF finding is located at the file that was audited, by its path
+relative to the working directory when it is under it, or, for the source
+audit, at the file and line the finding is in. Its fingerprint,
+`pqVerifyFinding/v2`, is a hash of that path, what was audited in it (a
+symbol, a parameter set, a group), the rule, and the finding's key, which
+says what the finding is about (a stage, a test case, a check) and nothing
+it measured. A finding keeps its fingerprint while its counts and its line
+change, and no two findings in one report share one. A library outside the
+working directory is identified by its absolute path, so one built into a
+new temporary directory each run has new fingerprints each run.
+
 | Rule | Meaning |
 |---|---|
 | `PQV001` | NTT output diverges from the FIPS reference |
