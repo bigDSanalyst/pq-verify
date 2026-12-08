@@ -104,6 +104,41 @@ jobs:
                   | "\(.created_at) \(.ref) \(.commit_sha) \(.results_count) result(s)"' | tee found.txt
           test -s found.txt
 
+      # The Action again in this job. The upload action files an upload given
+      # no category under one it derives from the workflow and the job, and
+      # aborts a second upload from one tool under one category in a job, so
+      # this one reaches code scanning only under a category of its own.
+      - name: "The Action again in this job, under a category of its own"
+        id: again
+        uses: ./   # zizmor: ignore[self-repository] the Action as checked out at the commit under test
+        with:
+          version: git:${{ env.HEAD_SHA }}
+          acvp: "false"
+          audit: ntt
+          library: build/pqclean1024.so
+          symbol: PQCLEAN_MLKEM1024_CLEAN_ntt
+          sarif-file: pq-verify-again.sarif
+          json-file: pq-verify-again.json
+          category: pq-verify-action-selftest-again
+
+      # Each analysis's category is printed: the first upload's is the one
+      # the upload action derives, given none, from the workflow and the job.
+      - name: Both of this job's SARIF uploads reached code scanning
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.sha }}
+          VERIFIED: ${{ steps.again.outputs.verified }}
+        run: |
+          echo "verified=$VERIFIED"
+          test "$VERIFIED" = true
+          gh api "repos/$REPO/code-scanning/analyses?tool_name=pq-verify&per_page=100" \
+            --jq '.[] | select(.commit_sha == env.HEAD_SHA or .commit_sha == env.MERGE_SHA)
+                  | [.category, .analysis_key, .created_at] | @tsv' | tee analyses.txt
+          awk -F '\t' '$1 ~ /^pq-verify-action-selftest-again\/?$/ { found = 1 }
+                       END { exit !found }' analyses.txt
+          test "$(cut -f1 analyses.txt | sort -u | wc -l)" -ge 2
+
       # A transcript written to act on this log, in both of the runner's
       # command forms, each setting the output `verified`. The Action then stops
       # early, with exit 2, for a library that is not there, before it writes

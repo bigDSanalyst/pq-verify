@@ -14,21 +14,32 @@ versioning](https://semver.org/spec/v2.0.0.html).
   [10.5281/zenodo.24860745](https://doi.org/10.5281/zenodo.24860745).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
   name it, replacing v2.21.0's.
-- **Each SARIF finding has a fingerprint of its own: `pqVerifyFinding/v2`
-  replaces `pqVerifyFinding/v1`, so every open code-scanning alert from
-  pq-verify closes once and opens again as new.** A v1 fingerprint was the
+- **Each SARIF finding has an identity of its own, written where GitHub code
+  scanning reads it.** A v1 fingerprint, `pqVerifyFinding/v1`, was the
   result's name up to its first colon and the rule, `lib.so:PQV014`, with
   the line added for a source finding. Distinct findings shared one: the
   failing stages of a KEM audit, the mismatched cases of a response, the
   failing checks of a hybrid transcript, the leaks of a constant-time run,
   two wrong reductions in one source file. In the SARIF the test suite wrote
   before this change, 64 of its 149 results shared their fingerprint with a
-  different finding in the same report. A v2 fingerprint is a hash of the
-  audited file's path, what was audited in it (a symbol, a parameter set, a
-  group), the rule, and the finding's key: what the finding is about (a
-  stage, a test case, a check, a function and a property), never a count, a
-  line or an offset. A finding keeps its fingerprint while its counts and
-  its line change, and no two findings in one report share one.
+  different finding in the same report. A finding's identity is now a hash
+  of the audited file's path, what was audited in it (a symbol, a parameter
+  set, a group), the rule, and the finding's key: what the finding is about
+  (a stage, a test case, a check, a function and a property), never a count,
+  a line or an offset. A finding keeps it while its counts and its line
+  change, and no two findings in one report share one. It is written as two
+  partial fingerprints with one value: `pqVerifyFinding/v2`, and
+  `primaryLocationLineHash`, the only one code scanning uses ("Code scanning
+  only uses the `primaryLocationLineHash`", GitHub's SARIF documentation).
+  Code scanning never read `pqVerifyFinding/v1`, and pq-verify wrote no
+  `primaryLocationLineHash`: GitHub's upload action computes one only for a
+  result with a line in a file of the checkout, which of pq-verify's
+  findings only a source finding could be. The action keeps a value the
+  SARIF already has; where it computes its own for a source finding and gets
+  a different one, it logs a warning ("Calculated fingerprint of ... but
+  found existing inconsistent fingerprint value ...") and keeps pq-verify's.
+  Expect that warning for each source finding whose file is in the checkout;
+  it is not a failure.
 - **A SARIF finding is located at the file that was audited.** `--audit-so`
   located its findings at `ntt_<file name>`, a file that is nowhere (or,
   where the scan could not run, at the path as typed), so two different
@@ -46,6 +57,13 @@ versioning](https://semver.org/spec/v2.0.0.html).
   it, any other as a `file:` URI of its absolute path: a library built
   outside the working directory is identified by that path, so one built
   into a new temporary directory each run has new fingerprints each run.
+- **Expect pq-verify's open code-scanning alerts to close once and open
+  again as new.** Each finding reaches code scanning with an identity it did
+  not carry before, and many findings' locations changed (both above).
+  GitHub's "SARIF support for code scanning", in its "Consistent filepaths"
+  section: "If the filepaths differ for the same result, each time there is
+  a new analysis a new alert will be created, and the old one will be
+  closed."
 - **The SARIF message names what the subject is**: `(parameter set:
   ML-KEM-768)`, `(group: X25519MLKEM768)`, `(symbol: ntt)`. Every subject
   was a "symbol".
@@ -74,6 +92,23 @@ versioning](https://semver.org/spec/v2.0.0.html).
   clean under gcc ASan+UBSan (5868 systems across 3 rounds), plus build-time
   engine generation (`tests/gen_gf2_engine.py`, engine extracted from
   `core.py` via ast) and CI coverage (`tests/test_gf2_fuzz.py`).
+
+### Fixed
+- **A job that ran the Action twice lost the second audit's SARIF without a
+  word.** Code scanning refuses a second upload from one tool under one
+  category in a workflow run ("the misconfiguration is detected and the run
+  will fail", GitHub's documentation on uploading SARIF). The Action passed
+  no category to the upload action, which files such an upload under one it
+  derives from the workflow and the job, so two pq-verify steps in one job
+  shared it, and the action aborts the second ("only one run of the
+  codeql/analyze or codeql/upload-sarif actions is allowed per job per
+  tool/category"), from a step that does not fail the job: nothing said so.
+  A `category` input now goes to an upload step of its own; with none, the
+  upload is made as it always was, passing no category, so a workflow that
+  sets none keeps the derived category it always had. A failed upload, with
+  a category or without, now ends in a warning that the SARIF did not reach
+  code scanning. The verdict and the Action's outputs never depended on the
+  upload, and do not.
 
 ### Validation
 - Colab record 2026-12-06 10:18 UTC: fuzz PASS (5868 systems, 3 rounds, gcc,

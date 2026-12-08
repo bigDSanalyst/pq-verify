@@ -1453,6 +1453,12 @@ def to_json_hybrid(result):
 
 
 FINGERPRINT_KEY = "pqVerifyFinding/v2"
+# The one partial fingerprint GitHub code scanning reads ("Code scanning only
+# uses the primaryLocationLineHash", GitHub's SARIF documentation). Its upload
+# action computes one only for a result with a line in a file of the checkout,
+# and keeps a value the SARIF already carries; so a finding's identity is
+# written here too, or code scanning would not track it by it.
+GITHUB_FINGERPRINT_KEY = "primaryLocationLineHash"
 
 
 def _sarif_uri(path, base=None):
@@ -1498,8 +1504,10 @@ def to_sarif(results, tool_version="unknown", source_root=None, artifact=None):
     line ride in `finding_locations`. A result without a target is located
     by its `name` up to the first colon.
 
-    Each finding's partial fingerprint, `pqVerifyFinding/v2`, is a hash of
-    its target, subject, rule and key (_fingerprint).
+    Each finding's identity is a hash of its target, subject, rule and key
+    (_fingerprint), written as two partial fingerprints with one value:
+    `pqVerifyFinding/v2`, and `primaryLocationLineHash`, the one code scanning
+    reads.
 
     A bound artifact is emitted as the run's `artifacts` entry with its
     sha-256, which is SARIF's own place for "this exact file was analysed".
@@ -1514,7 +1522,8 @@ def to_sarif(results, tool_version="unknown", source_root=None, artifact=None):
         # the first is told apart by its place among them.
         ident = (target, subject or "", rule, key)
         n = seen[ident] = seen.get(ident, 0) + 1
-        return {FINGERPRINT_KEY: _fingerprint(*ident, n)}
+        value = _fingerprint(*ident, n)
+        return {FINGERPRINT_KEY: value, GITHUB_FINGERPRINT_KEY: value}
 
     def location(uri, line=None):
         physical = {"artifactLocation": {"uri": uri}}

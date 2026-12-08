@@ -332,21 +332,37 @@ reference chain:
 | `hybrid-transcript` | — | transcript to check against RFC 10024 (see `--emit-hybrid-prompt`) |
 | `fail-on-finding` | `true` | fail the step on any result that did not verify; `false` reports only |
 | `sarif-file`, `json-file` | `pq-verify.sarif`, `pq-verify.json` | where the library audit's SARIF 2.1.0 and JSON reports go |
+| `category` | — | the code-scanning category the SARIF is uploaded under. Empty passes none to the upload action, as earlier releases did, which then derives one from the workflow and the job; give each step its own when a job runs the Action more than once (below) |
 | `version` | the Action's own release | the pq-verify to install. By default the release the Action belongs to, so a workflow pinned to a release keeps that release's pq-verify (from v2.17.0; v2.16.0 and earlier install the newest). `latest` installs the newest release on PyPI at every run, so the code that audits your library can change without your workflow changing; a version such as `2.22.0` installs that release; and `git:<ref>` installs a ref from source |
 
 Outputs: `verified` (true only if every task that ran verified; with
 `acvp: false` and no library or transcript nothing runs, and the step fails
-with `verified` false), `findings`, `sarif-file`. Every input reaches the shell through the environment, never by
+with `verified` false), `findings`, `sarif-file`.
+
+Code scanning takes one SARIF upload per tool and category in a workflow
+run. GitHub's documentation: "if you try to upload multiple SARIF files for
+the same tool and category in a single GitHub Actions workflow run, the
+misconfiguration is detected and the run will fail". The upload action files
+an upload given no `category` under one it derives from the workflow file and
+the job, so every pq-verify step in a job that sets none shares one, and it
+aborts the second of them before sending anything. So when a job runs the
+Action more than once, give each step a `category` of its own. The upload
+step does not fail the job when the upload fails (a repository without code
+scanning, or a pull request from a fork, cannot upload); the step after it
+warns that the SARIF did not reach code scanning.
+
+Every input reaches the shell through the environment, never by
 template substitution, and one that holds a line break is refused, with exit
 2: the runner reads each line of the log and of the step's output file for
 itself. Every action the Action uses is pinned to a commit.
 So is every action in this repository's own workflows, and a zizmor job fails
 CI on any workflow finding. CI also runs the Action itself, as a workflow
 would, on GitHub's runner: the NIST suites and an audit of PQClean's NTT with
-its SARIF uploaded to code scanning, and a hybrid transcript written to set the
-`verified` output through the runner's workflow commands, which must set
-nothing, and a library path with a line break written to do the same, which
-the Action must refuse.
+its SARIF uploaded to code scanning, the Action again in the same job under a
+`category` of its own, whose SARIF must reach code scanning too, and a hybrid
+transcript written to set the `verified` output through the runner's workflow
+commands, which must set nothing, and a library path with a line break written
+to do the same, which the Action must refuse.
 Pin the Action itself to a full release tag, as the examples above do, or to a
 commit SHA. Do not use `@v1`: it marks the first upload and does not move to
 new releases. On v2.16.0 or earlier, also set `version` (for example
@@ -386,14 +402,21 @@ SARIF-to-ASFF conversion step.
 
 Each SARIF finding is located at the file that was audited, by its path
 relative to the working directory when it is under it, or, for the source
-audit, at the file and line the finding is in. Its fingerprint,
-`pqVerifyFinding/v2`, is a hash of that path, what was audited in it (a
-symbol, a parameter set, a group), the rule, and the finding's key, which
-says what the finding is about (a stage, a test case, a check) and nothing
-it measured. A finding keeps its fingerprint while its counts and its line
-change, and no two findings in one report share one. A library outside the
-working directory is identified by its absolute path, so one built into a
-new temporary directory each run has new fingerprints each run.
+audit, at the file and line the finding is in. Its identity is a hash of
+that path, what was audited in it (a symbol, a parameter set, a group), the
+rule, and the finding's key, which says what the finding is about (a stage,
+a test case, a check) and nothing it measured. A finding keeps it while its
+counts and its line change, and no two findings in one report share one. It
+is written as two partial fingerprints with one value: `pqVerifyFinding/v2`,
+and `primaryLocationLineHash`, the one GitHub code scanning uses to tell
+alerts apart ("Code scanning only uses the `primaryLocationLineHash`", in
+GitHub's SARIF documentation). GitHub's upload action computes a
+`primaryLocationLineHash` only for a result with a line in a file of the
+checkout, and keeps one the SARIF already has. Where it computes its own,
+for a source finding, and gets a different value, it logs a warning and keeps
+pq-verify's. A library outside the working directory is identified by its
+absolute path, so one built into a new temporary directory each run has a
+new identity each run.
 
 | Rule | Meaning |
 |---|---|

@@ -72,6 +72,16 @@ inputs:
     description: "Where to write pq-verify's native JSON for the library audit."
     required: false
     default: 'pq-verify.json'
+  category:
+    description: >
+      The code-scanning category the SARIF is uploaded under. Empty (the
+      default) passes none to the upload action, as earlier releases did, and
+      it files the upload under a category it derives from the workflow and
+      the job. It aborts a second upload from one tool under one category in a
+      job, so when a job runs this Action more than once, give each step a
+      category of its own.
+    required: false
+    default: ''
   version:
     description: >
       Which pq-verify to install. Empty (the default) installs the release
@@ -171,6 +181,7 @@ runs:
         IN_FAIL: ${{ inputs.fail-on-finding }}
         IN_SARIF: ${{ inputs.sarif-file }}
         IN_JSON: ${{ inputs.json-file }}
+        IN_CATEGORY: ${{ inputs.category }}
       run: |
         set +e
         # An input that holds a line break ends the line it is echoed on, and
@@ -181,7 +192,7 @@ runs:
         for PAIR in audit:IN_AUDIT library:IN_LIBRARY param-set:IN_PARAM_SET \
                     symbol:IN_SYMBOL acvp:IN_ACVP slhdsa:IN_SLHDSA \
                     hybrid-transcript:IN_HYBRID fail-on-finding:IN_FAIL \
-                    sarif-file:IN_SARIF json-file:IN_JSON; do
+                    sarif-file:IN_SARIF json-file:IN_JSON category:IN_CATEGORY; do
           VAR=${PAIR#*:}
           case "${!VAR}" in
             *$'\n'*|*$'\r'*)
@@ -325,9 +336,34 @@ runs:
         echo "findings=$FINDINGS" >> "$GITHUB_OUTPUT"
         exit $STATUS
 
+    # Code scanning takes one upload per tool and category in a workflow run
+    # ("the misconfiguration is detected and the run will fail", GitHub's
+    # documentation on uploading SARIF), and the upload action files an upload
+    # given no category under one it derives from the workflow and the job.
+    # With no `category` input the upload is made as it always was, passing
+    # none; with one, by the second step.
     - name: Upload SARIF to code scanning
-      if: always() && steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''
+      id: upload
+      if: always() && inputs.category == '' && steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''
       uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
       with:
         sarif_file: ${{ inputs.sarif-file }}
       continue-on-error: true
+
+    - name: Upload SARIF to code scanning, under its category
+      id: upload-category
+      if: always() && inputs.category != '' && steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''
+      uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
+        category: ${{ inputs.category }}
+      continue-on-error: true
+
+    # An upload that fails does not fail the job (a repository without code
+    # scanning, a pull request from a fork), so it is said here rather than
+    # leaving the results missing from code scanning without a word.
+    - name: Say so when the SARIF did not reach code scanning
+      if: always() && (steps.upload.outcome == 'failure' || steps.upload-category.outcome == 'failure')
+      shell: bash
+      run: |
+        echo "::warning title=pq-verify::this step's SARIF did not reach code scanning: its upload failed (the upload step's log says why). One cause is a second upload from pq-verify under one category in a workflow run: give each pq-verify step in a job its own 'category'. The audit's verdict and outputs do not depend on the upload."
