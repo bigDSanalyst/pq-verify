@@ -80,6 +80,15 @@ versioning](https://semver.org/spec/v2.0.0.html).
   `finalize()` counts a report that carries keys but not one per finding as
   disagreeing with itself, CANNOT VERIFY, as it counts one whose rules do
   not pair.
+- **The `source` job asserts the CBMC and Z3 EVIDENCE.md records.**
+  EVIDENCE.md's source-audit row records "CBMC 5.95.1 and Z3 4.8.12 from
+  Ubuntu 24.04's packages", but the `ubuntu-24.04` label pins the Ubuntu
+  release, not those packages: an update to either would have changed what
+  proves PQClean's code with no run failing. The job now fails if either
+  tool drifts from the recorded version — the rule `tests.yml` applies to
+  `coqc` — and four tests bind the workflow's assertions to EVIDENCE.md's
+  rows (CBMC and Z3, Kissat's commit, Coq) and CBMC's and Z3's assertions to
+  what the tools print, so the docs and the CI cannot drift apart unnoticed.
 
 ### Added
 - **`finding_keys`: each finding's key**, beside `findings` and

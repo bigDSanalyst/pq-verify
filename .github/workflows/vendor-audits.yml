@@ -146,6 +146,17 @@ jobs:
       - name: System dependencies
         # CBMC proves the arithmetic; Z3 proves ML-DSA's montgomery_reduce
         run: sudo apt-get update -qq && sudo apt-get install -y -qq cbmc z3
+      # EVIDENCE.md's source-audit row records the CBMC and Z3 the proofs ran
+      # on ("CBMC 5.95.1 and Z3 4.8.12 from Ubuntu 24.04's packages"). The
+      # ubuntu-24.04 label pins the release, not these packages, so an update
+      # to either must change the docs too, not pass unnoticed -- the rule
+      # tests.yml applies to coqc.
+      - name: CBMC and Z3 are the versions EVIDENCE.md records
+        run: |
+          cbmc --version
+          z3 --version
+          cbmc --version | grep -qE '^5\.95\.1( |$)'
+          z3 --version | grep -qE '^Z3 version 4\.8\.12( |$)'
       - name: Kissat, built at its pinned commit
         # Kissat solves the NTT proofs. Ubuntu does not package it, so it is
         # built here from the commit of its 4.0.4 release.
