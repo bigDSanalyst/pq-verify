@@ -23,8 +23,9 @@ name: Vendor audits (pinned)
 #
 # The harness job re-audits through Crucible's Go harnesses at their pinned
 # commit, and through pq-verify's own Bouncy Castle harness against the
-# bcprov jar pinned by sha256 (fetched from Maven Central), with that row's
-# mutants rebuilt from the pinned sources jar.
+# bcprov jar pinned by sha256 (fetched from Maven Central, or from Google's
+# mirror of it when Maven Central refuses), with that row's mutants rebuilt
+# from the pinned sources jar.
 #
 # The source jobs prove PQClean's ML-KEM and ML-DSA arithmetic with
 # --audit-source (CBMC and exhaustive checks, tools/source_audit.py) at the
