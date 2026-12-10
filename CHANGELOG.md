@@ -3,7 +3,7 @@
 All notable changes to pq-verify. This project follows [semantic
 versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.23.0] — 2026-12-10
+## [2.23.0] — 2026-12-11
 
 A release about where code scanning files pq-verify's findings. Each SARIF
 finding now has an identity of its own and is located at the file that was
