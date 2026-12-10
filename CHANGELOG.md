@@ -3,13 +3,33 @@
 All notable changes to pq-verify. This project follows [semantic
 versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.23.0] — 2026-12-10
+
+A release about where code scanning files pq-verify's findings. Each SARIF
+finding now has an identity of its own and is located at the file that was
+audited, so expect pq-verify's open code-scanning alerts to close once and
+open again as new. A job that runs the Action twice can keep both audits'
+SARIF by giving each its own `category`, and an upload that fails now says
+so. Every report lists each finding's key, `finding_keys`. The GF(2)
+engine's M4RI solver finds its pivots with bf-pass v1, under a fuzz harness
+the test suite runs; its speed has not yet been measured on pinned hardware.
+CI's source audit now fails if the CBMC or Z3 that prove PQClean's code are
+not the versions EVIDENCE.md records.
 
 ### Changed
-- `pq_verify/core.py`: `solve_m4ri` in the GF(2) engine now uses bf-pass v1
-  (pivot discovery on simulated masks, pretty form; token-verified transform).
-  All other functions byte-identical to v2.22.0 (HEAD 1728a7c5).
-  Engine sha256 e66576bf5c9367f8c7ca6e865cc807fb51110e9015abf08535a5a0f5336a9124
+- **The GF(2) engine's M4RI solver finds its pivots with bf-pass v1.**
+  `solve_m4ri` now discovers each block's pivots on simulated k-bit masks,
+  replays the pivot rows to their state when picked, and makes one table
+  pass per block for every non-pivot row. The rest of the engine is
+  byte-identical to v2.22.0's; its C source, `GF2_C` in
+  `pq_verify/core.py`, has sha256
+  `e66576bf5c9367f8c7ca6e865cc807fb51110e9015abf08535a5a0f5336a9124`. Its
+  speed has not been measured on pinned hardware. The timings taken so far,
+  on a shared machine with the benchmark built at `-O2` (the engine ships at
+  `-O3 -march=native`), are indicative only: in them it was slower than
+  v2.22.0's solver up to 1,024 variables and about level at 2,048.
+  `M4RI_THRESH`, the size above which the engine uses M4RI rather than
+  direct elimination, stays 256 until that measurement.
 - **v2.22.0 has its own Zenodo deposit**,
   [10.5281/zenodo.24860745](https://doi.org/10.5281/zenodo.24860745).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
@@ -97,10 +117,13 @@ versioning](https://semver.org/spec/v2.0.0.html).
   `--verify-hybrid`'s. The source audit's also carries `finding_locations`:
   each finding's `path` and `line` (`null` where the check names no line),
   and `null` for the CANNOT VERIFY finding the report adds.
-- `tests/fuzz_gf2_harness.c`: standalone fuzz harness for the GF(2) engine,
-  clean under gcc ASan+UBSan (5868 systems across 3 rounds), plus build-time
-  engine generation (`tests/gen_gf2_engine.py`, engine extracted from
-  `core.py` via ast) and CI coverage (`tests/test_gf2_fuzz.py`).
+- **A fuzz harness for the GF(2) engine**, `tests/fuzz_gf2_harness.c`. It
+  includes the engine's C source exactly as `core.py` holds it
+  (`tests/gen_gf2_engine.py` writes it out), and `tests/test_gf2_fuzz.py`
+  runs it under pytest, built with AddressSanitizer and
+  UndefinedBehaviorSanitizer with every report fatal, wherever the C
+  compiler can build such a program: 5,868 systems in three rounds. The same
+  form ran clean on Colab on 2026-12-06.
 
 ### Fixed
 - **A job that ran the Action twice lost the second audit's SARIF without a
@@ -118,12 +141,6 @@ versioning](https://semver.org/spec/v2.0.0.html).
   a category or without, now ends in a warning that the SARIF did not reach
   code scanning. The verdict and the Action's outputs never depended on the
   upload, and do not.
-
-### Validation
-- Colab record 2026-12-06 10:18 UTC: fuzz PASS (5868 systems, 3 rounds, gcc,
-  ASan+UBSan). Wall-clock comparisons from shared VMs are indicative only and
-  flag-dependent (bench compiled -O2; the engine ships -O3 -march=native);
-  does not set M4RI_THRESH — pinned-hardware re-measure pending.
 
 ## [2.22.0] — 2026-12-05
 
