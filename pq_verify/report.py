@@ -343,7 +343,7 @@ def artifact_unbound(reason):
                        "any artifact.")}
 
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"
 
 
 def tool():

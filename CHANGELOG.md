@@ -10,11 +10,12 @@ finding now has an identity of its own and is located at the file that was
 audited, so expect pq-verify's open code-scanning alerts to close once and
 open again as new. A job that runs the Action twice can keep both audits'
 SARIF by giving each its own `category`, and an upload that fails now says
-so. Every report lists each finding's key, `finding_keys`. The GF(2)
-engine's M4RI solver finds its pivots with bf-pass v1, under a fuzz harness
-the test suite runs; its speed has not yet been measured on pinned hardware.
-CI's source audit now fails if the CBMC or Z3 that prove PQClean's code are
-not the versions EVIDENCE.md records.
+so. Every report lists each finding's key, `finding_keys`, and native
+reports move to `schema_version` 1.3. The GF(2) engine's M4RI solver finds
+its pivots with bf-pass v1, under a fuzz harness the test suite runs; its
+speed has not yet been measured on pinned hardware. CI's source audit now
+fails if the CBMC or Z3 that prove PQClean's code are not the versions
+EVIDENCE.md records.
 
 ### Changed
 - **The GF(2) engine's M4RI solver finds its pivots with bf-pass v1.**
@@ -117,6 +118,11 @@ not the versions EVIDENCE.md records.
   `--verify-hybrid`'s. The source audit's also carries `finding_locations`:
   each finding's `path` and `line` (`null` where the check names no line),
   and `null` for the CANNOT VERIFY finding the report adds.
+- **Native reports are `schema_version` 1.3.** A field added to every
+  native report has moved the schema on before: `side_channel` to 1.1,
+  `tool` to 1.2. `finding_rules` (2.22.0) and `finding_keys` each added one
+  and left it at 1.2, so a 1.2 report may or may not carry them; a 1.3
+  report carries both.
 - **A fuzz harness for the GF(2) engine**, `tests/fuzz_gf2_harness.c`. It
   includes the engine's C source exactly as `core.py` holds it
   (`tests/gen_gf2_engine.py` writes it out), and `tests/test_gf2_fuzz.py`

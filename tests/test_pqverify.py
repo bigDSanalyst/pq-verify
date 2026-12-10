@@ -1024,7 +1024,7 @@ def test_every_native_report_names_the_pq_verify_that_wrote_it(tmp_path):
     want = {"name": "pq-verify", "version": pq_verify.__version__}
     for doc in (report.to_json([]), report.to_json_response({}),
                 report._envelope("pq-verify/x", None)):
-        assert doc["tool"] == want and doc["schema_version"] == report.SCHEMA_VERSION == "1.2"
+        assert doc["tool"] == want and doc["schema_version"] == report.SCHEMA_VERSION == "1.3"
     # Every native writer starts from one of those three heads.
     assert inspect.getsource(report).count('"schema_version":') == 3
     runs = []
