@@ -10,8 +10,9 @@ tools/harness_audits.json holds two kinds of row:
          it is pinned by the harness's go.sum
   java   one of pq-verify's own harnesses (pq_verify/harness/...), run with
          Java's source launcher against a library jar fetched from its pinned
-         URL and checked against its pinned sha256. JAVA names the java
-         executable (default: java on PATH); javac is taken from beside it.
+         URL (or, where that host refuses, from a mirror of it: MIRRORS) and
+         checked against its pinned sha256. JAVA names the java executable
+         (default: java on PATH); javac is taken from beside it.
 
 Each is audited with `--audit-harness` for every parameter set its row
 records. The status, every stage count and the not-applicable count must
@@ -82,24 +83,69 @@ def javac():
     return beside if os.path.exists(beside) else (shutil.which("javac") or beside)
 
 
+# Maven Central's files at another host. Maven Central has answered all four of
+# the harness job's tries with 429 (Too Many Requests). repo.maven.apache.org
+# resolves to the same front end as repo1.maven.org, so it is no way around
+# that; Google's mirror is another host. A file from either is held to the
+# same pinned sha256, so the host cannot change what is audited.
+MIRRORS = {"https://repo1.maven.org/maven2/":
+           ("https://maven-central.storage-download.googleapis.com/maven2/",)}
+
+
+def _copies(url):
+    """url, then the same file at each mirror of its host."""
+    for base, mirrors in MIRRORS.items():
+        if url.startswith(base):
+            return [url] + [m + url[len(base):] for m in mirrors]
+    return [url]
+
+
+def _wait(err, attempt):
+    """Seconds before the next try: the server's Retry-After where it is a
+    number of seconds, up to a minute; otherwise 5, 10, then 20."""
+    headers = getattr(err, "headers", None)
+    after = headers.get("Retry-After") if headers is not None else None
+    if after and after.strip().isdigit():
+        return min(int(after.strip()), 60)
+    return 5 * 2 ** attempt
+
+
+def _download(url, tries=4):
+    """url's bytes. A rate limit (429), an outage (5xx) or a failed
+    connection is tried again, `tries` times in all; any other refusal is
+    raised at once."""
+    for attempt in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if attempt == tries - 1 or (e.code != 429 and e.code < 500):
+                raise
+            time.sleep(_wait(e, attempt))
+        except OSError as e:                         # URLError, a timeout, a reset
+            if attempt == tries - 1:
+                raise
+            time.sleep(_wait(e, attempt))
+
+
 def pinned(spec, work):
     """The file at spec["url"], fetched once into work and checked against
-    spec["sha256"] every time it is used."""
+    spec["sha256"] every time it is used. A host that refuses it is left for
+    the next copy of the file (MIRRORS), and the log says so."""
     dest = Path(work) / "downloads" / spec["url"].rsplit("/", 1)[1]
     if not dest.exists():
         dest.parent.mkdir(parents=True, exist_ok=True)
-        for attempt in range(4):
+        refused = []
+        for url in _copies(spec["url"]):
             try:
-                with urllib.request.urlopen(spec["url"], timeout=120) as r:
-                    data = r.read()
+                data = _download(url)
                 break
-            except urllib.error.HTTPError as e:      # retry only rate limits and outages
-                if attempt == 3 or (e.code != 429 and e.code < 500):
-                    raise
-            except urllib.error.URLError:
-                if attempt == 3:
-                    raise
-            time.sleep(5 * 2 ** attempt)
+            except OSError as e:                     # HTTPError and URLError are too
+                refused.append(f"{url}: {e}")
+        else:
+            raise RuntimeError(f"{dest.name}: no host served it: " + "; ".join(refused))
+        for line in refused:
+            print(f"  note   {dest.name}: {line}; fetched from {url}")
         part = dest.with_name(dest.name + ".part")
         part.write_bytes(data)
         part.rename(dest)

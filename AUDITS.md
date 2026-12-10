@@ -1635,7 +1635,9 @@ run with Java's source launcher so that the report binds to it:
   Each computes exactly FIPS 204's Sign_internal or Verify_internal over M′.
 
 **The jar** is fetched from Maven Central and pinned by sha256
-(`2af190b3…`), with the sources jar its mutants are rebuilt from. Both carry
+(`2af190b3…`), with the sources jar its mutants are rebuilt from. Where
+Maven Central refuses, both come from Google's mirror of it, held to the
+same sha256. Both carry
 a PGP signature from key `7B12 1B76 A7ED 6CE6 E60A D517 84E9 13A8 E3A7 48C0`,
 "The Legion of the Bouncy Castle Inc. (Maven Repository Artifact Signer)".
 Maven Central's signatures on the 1.76 (2023) and 1.80 (2025) jars name the

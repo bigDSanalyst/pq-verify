@@ -147,6 +147,17 @@ EVIDENCE.md records.
   a category or without, now ends in a warning that the SARIF did not reach
   code scanning. The verdict and the Action's outputs never depended on the
   upload, and do not.
+- **The harness audit failed when Maven Central refused the Bouncy Castle
+  jar.** Maven Central answered all four of the harness job's tries with 429
+  (Too Many Requests), once on 2026-12-09 and twice on 2026-12-10, and the
+  job failed though nothing it checks had changed. `tools/harness_audit.py`
+  now waits as long as a refusal's `Retry-After` asks, up to a minute, and
+  where Maven Central still refuses, fetches the jar from Google's mirror of
+  it (`maven-central.storage-download.googleapis.com`), which serves the
+  same files: both pinned jars there have their pinned sha256. Either copy is
+  held to that sha256, so the host cannot change what is audited, and the
+  log says when the mirror served it. `repo.maven.apache.org` is no
+  alternative: it resolves to the same front end as `repo1.maven.org`.
 
 ## [2.22.0] — 2026-12-05
 
