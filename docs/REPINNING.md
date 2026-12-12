@@ -15,6 +15,9 @@ between "NIST changed" and "bundle re-cut" was ever run. The doctor runs them.
 
 **1. The watcher reports a change.** The weekly workflow opens (or comments on)
 an issue: *NIST ACVP vectors changed upstream*. Nothing in the package changes.
+The watcher commits nothing either: main takes changes only through pull
+requests. Its record of what NIST publishes, `tools/vector_state`, moves with
+each re-pin (step 4).
 
 **2. Run the doctor against NIST's current files.**
 
@@ -32,7 +35,7 @@ runs, against pinned and candidate side by side:
 | `suite:ML-KEM` / `ML-DSA` / `SLH-DSA` / `LMS` | the references do not pass the candidate in full: every vector, none the suite could not run, and no group the pinned bundle has gone missing |
 | `parse:<file>` | a file is not valid JSON (NIST mid-publish) |
 | `form:<file>` | a file is not in the form NIST publishes: a field the checks read is missing, or a group is not an object |
-| `stable` | a change is younger than 14 days (NIST has reverted within a day) |
+| `stable` | a change is younger than 14 days, or nothing dates it (NIST has reverted within a day). A change is dated by the NIST commit that made it, or by the watcher's first sighting of it where that is later |
 | `provenance` | the NIST commit behind a file cannot be named |
 
 **3. Read the verdict.**
@@ -40,8 +43,8 @@ runs, against pinned and candidate side by side:
 | Result | Meaning | Do |
 |---|---|---|
 | any `BLOCK` | the candidate is wrong, or cannot be shown right | do not pin; if NIST's files are malformed, report it at `usnistgov/ACVP-Server` |
-| `DECIDE stable` | sound so far, but recent | wait; re-run after the date it names |
-| `WARN provenance` | the GitHub API was unreachable | find the commit (the doctor prints the `git log` command) and pass `--commit FILE=SHA` |
+| `DECIDE stable` | sound so far, but recent, or undated | wait; re-run on the day it names. Undated: pass each commit's date (below) |
+| `WARN provenance` | the GitHub API was unreachable | find the commit and its date (the doctor prints the `git log` command) and pass `--commit FILE=SHA@DATE`. A commit given without its date names the file's provenance but does not date the change |
 | `WARN suite:<name>` | a reference implementation is not installed, so that suite did not run | `pip install -c constraints-reference.txt kyber-py dilithium-py slh-dsa`; `--apply` refuses until the suite has passed |
 | all `ok` | safe to pin | step 4 |
 
@@ -63,11 +66,16 @@ Every other BLOCK refuses it, the candidate's own and those no re-pin repairs:
 a manifest entry missing or extra, a bundle that is not the files the watcher
 tracks, another bundle's manifest. Restore those from git first. `--apply` is
 refused too while a suite has not passed the candidate in full, a suite that
-could not run included; while any change is under 14 days old; and while a
-NIST commit is unknown. It rewrites the
+could not run included; while any change is under 14 days old or undated; and
+while a NIST commit is unknown. It rewrites the
 bundle and `MANIFEST.json` (with each file's `nist_commit`) deterministically —
 the same inputs always produce byte-identical files — and then re-checks what
-it wrote, from disk.
+it wrote, from disk. It also writes the watcher's record of each file it pins,
+as the watcher would: the file's fingerprint in
+`tools/vector_state/baseline.json`, and a sighting dated that day (UTC) in
+`history.json`. So the record moves with the bundle, in the re-pin's pull
+request. A record file that does not parse refuses `--apply`, with nothing
+written.
 
 The vectors live in two archives. `acvp_vectors.json.gz` holds every suite's
 files as parsed JSON; `slhdsa_sig_vectors.json.gz` holds the SLH-DSA sigGen and
@@ -97,4 +105,5 @@ vectors, which takes about half an hour.
 - Advancing `tools/vector_state/baseline.json` without re-cutting the bundle.
   That is how 2.8.0 came to ship stale vectors: the watcher's record moved and
   the package did not. The watcher now also compares NIST against
-  `MANIFEST.json`, so it keeps reporting until the bundle catches up.
+  `MANIFEST.json`, so it keeps reporting until the bundle catches up. Only
+  `--apply` moves the record, and only with the bundle.

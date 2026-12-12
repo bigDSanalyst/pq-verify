@@ -480,8 +480,19 @@ def check_reference_edges():
                  f"the installed references ({r['vectors']})")
 
 
+def record_date(baseline, history):
+    """How current the watcher's record of NIST is: the oldest day on which
+    any file's recorded bytes were seen there, or None if one is undated."""
+    days = [history.get(k, {}).get(fp.get("sha256"), {}).get("last_seen")
+            for k, fp in baseline.items()]
+    return min(days) if days and all(days) else None
+
+
 def check_upstream_state(manifest, baseline, history):
-    """Offline: has the watcher seen NIST move away from what is pinned?"""
+    """Offline: does the watcher's record of NIST show it moved away from what
+    is pinned? The record on main moves with each re-pin (--apply writes it);
+    the weekly watcher reports NIST's later changes in an issue, but cannot
+    record them, because main takes changes only through pull requests."""
     moved = sorted(k for k in manifest
                    if k in baseline and baseline[k]["sha256"] != manifest[k]["sha256"])
     if not baseline:
@@ -489,8 +500,13 @@ def check_upstream_state(manifest, baseline, history):
                      "nothing records what NIST currently publishes",
                      "python3 tools/check_vectors.py"), moved
     if not moved:
+        when = record_date(baseline, history)
         return Check("upstream", OK,
-                     "the pinned bundle matches what the watcher last saw at NIST"), moved
+                     "the pinned bundle matches the watcher's record of NIST"
+                     + (f", as of {when}" if when else ", which is undated"),
+                     "the record moves with each re-pin; whether NIST has changed "
+                     "since is what the weekly watcher reports in an issue, and "
+                     "what --candidate checks"), moved
     since = [history.get(k, {}).get(baseline[k]["sha256"], {}).get("first_seen")
              for k in moved]
     since = sorted(s for s in since if s)
@@ -724,23 +740,8 @@ def review_candidate(bundle, manifest, history, cand_dir, have_refs):
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
-    # Stability: NIST has reverted these files within a day before.
-    today = datetime.date.today()
-    young = []
-    for name, raw in changed.items():
-        seen = history.get(name, {}).get(hashlib.sha256(raw).hexdigest(), {})
-        first = seen.get("first_seen")
-        age = (today - datetime.date.fromisoformat(first)).days if first else None
-        if age is None or age < STABLE_DAYS:
-            young.append(f"{name} ({'never seen by the watcher' if age is None else f'{age} days'})")
-    if young:
-        checks.append(Check("stable", DECIDE,
-                            f"{len(young)} changed file(s) are younger than "
-                            f"{STABLE_DAYS} days", "; ".join(young),
-                            "wait and re-run; NIST has reverted these files before"))
-    else:
-        checks.append(Check("stable", OK, f"every change has held for "
-                                          f"{STABLE_DAYS}+ days"))
+    # Stability is checked in run(), once a commit given with --commit can date
+    # a change too.
 
     # Provenance: which NIST commit, so MANIFEST can cite it.
     commits = {}
@@ -757,12 +758,63 @@ def review_candidate(bundle, manifest, history, cand_dir, have_refs):
             "must cite the commit each file came from",
             "git clone --filter=blob:none https://github.com/usnistgov/ACVP-Server "
             "&& git -C ACVP-Server log -1 --format='%h %cs %s' -- "
-            "gen-val/json-files/<file>; then --apply --commit <file>=<sha>"))
+            "gen-val/json-files/<file>; then --apply --commit <file>=<sha>@<date>"))
     else:
         checks.append(Check("provenance", OK, "NIST commits: " + "; ".join(
             f"{n.split('/')[0]} {c['sha']} ({c['date']}) \"{c['message']}\""
             for n, c in commits.items())))
     return checks, changed, commits
+
+
+def check_stable(changed, history, commits, today=None):
+    """Has each change held at NIST for STABLE_DAYS? NIST has reverted these
+    files within a day before.
+
+    A change is dated by the NIST commit that made it and, where the watcher
+    recorded one, by its first sighting of those bytes; the later date counts,
+    since the bytes cannot have been published before either. It used to be
+    dated by the watcher alone. The watcher records its sightings by pushing
+    to main, which takes changes only through pull requests, so no sighting
+    was ever recorded and every change stayed "never seen", whatever its age.
+    A change that nothing dates is not stable."""
+    today = today or datetime.date.today()
+    young, undated, since_all = [], [], []
+    for name, raw in sorted(changed.items()):
+        dates = []
+        c = (commits or {}).get(name) or {}
+        if c.get("date"):
+            dates.append((datetime.date.fromisoformat(c["date"]),
+                          f"NIST commit {c.get('sha', '?')}"))
+        seen = (history.get(name, {}).get(hashlib.sha256(raw).hexdigest(), {})
+                .get("first_seen"))
+        if seen:
+            dates.append((datetime.date.fromisoformat(seen), "first seen by the watcher"))
+        if not dates:
+            undated.append(name)
+            continue
+        since, by = max(dates)
+        since_all.append(since)
+        age = (today - since).days
+        if age < STABLE_DAYS:
+            young.append((since + datetime.timedelta(days=STABLE_DAYS),
+                          f"{name} ({age} days: since {since}, {by})"))
+    if not young and not undated:
+        return Check("stable", OK, f"every change has held for {STABLE_DAYS}+ days "
+                                   f"(the latest since {max(since_all)})")
+    parts, fix = [], []
+    if young:
+        ready = max(d for d, _ in young)
+        parts.append(f"{len(young)} change(s) younger than {STABLE_DAYS} days, "
+                     f"held long enough on {ready}")
+        fix.append(f"wait until {ready} and re-run; NIST has reverted these files before")
+    if undated:
+        parts.append(f"{len(undated)} change(s) nothing dates")
+        fix.append("date each by its NIST commit: --commit FILE=SHA@DATE, from "
+                   "git -C ACVP-Server log -1 --format='%h %cs' -- gen-val/json-files/FILE")
+    detail = "; ".join([t for _, t in young]
+                       + [f"{n} (no dated NIST commit, never seen by the watcher)"
+                          for n in undated])
+    return Check("stable", DECIDE, "; ".join(parts), detail, "; ".join(fix))
 
 
 # ─────────────────────────────── apply ───────────────────────────────
@@ -787,6 +839,40 @@ def apply_candidate(repo, bundle, manifest, changed, commits):
     with open(P["manifest"], "w") as fh:
         json.dump(dict(sorted(manifest.items())), fh, indent=2)
         fh.write("\n")
+
+
+def pinned_record(repo, changed, today=None):
+    """The watcher's record of NIST with this re-pin's files in it, as
+    tools/check_vectors.py writes it: each file's fingerprint in baseline.json
+    and a sighting of its bytes, dated today (UTC), in history.json. Returns
+    {path: text}; raises ValueError if a record file there does not parse,
+    rather than overwrite what it holds.
+
+    The watcher cannot record its own sightings: it would push to main, which
+    takes changes only through pull requests. So the record moves with the
+    bundle, in the re-pin's pull request, and never without it: the record
+    left behind made the offline check report, after a re-pin, that NIST had
+    changed every file the re-pin took."""
+    P = paths(repo)
+    day = (today or datetime.datetime.now(datetime.timezone.utc).date()).isoformat()
+    docs = {}
+    for key in ("baseline", "history"):
+        try:
+            with open(P[key]) as fh:
+                docs[key] = json.load(fh)
+        except FileNotFoundError:
+            docs[key] = {}
+        except ValueError as e:
+            raise ValueError(f"{P[key].name} does not parse ({e})") from None
+        if not isinstance(docs[key], dict):
+            raise ValueError(f"{P[key].name} is not a JSON object")
+    for name, raw in sorted(changed.items()):
+        docs["baseline"][name] = W.fingerprint(raw)
+        rec = docs["history"].setdefault(name, {}).setdefault(
+            hashlib.sha256(raw).hexdigest(), {"first_seen": day, "count": 0})
+        rec["last_seen"] = day
+        rec["count"] += 1
+    return {P[key]: json.dumps(docs[key], indent=2, sort_keys=True) for key in docs}
 
 
 # ─────────────────────────────── driver ───────────────────────────────
@@ -856,12 +942,17 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
             if scratch:
                 shutil.rmtree(scratch, ignore_errors=True)
         checks += more
+        reviewed = commits is not None       # None: nothing changed, or a BLOCK ended it
         commits = dict(commits or {})
-        for name, sha in (commit_overrides or {}).items():
-            commits[name] = {"sha": sha}
+        for name, given in (commit_overrides or {}).items():
+            if isinstance(given, str):           # FILE=SHA, without a date
+                given = {"sha": given, "date": None}
+            commits[name] = dict(given)
         if commits and all(n in commits for n in changed):
             checks = [c for c in checks if c.key != "provenance"] + [
                 Check("provenance", OK, "NIST commit recorded for every changed file")]
+        if reviewed and changed:
+            checks.append(check_stable(changed, history, commits))
 
     if apply:
         # A BLOCK refuses the re-pin unless this re-pin repairs it: a fault of
@@ -886,6 +977,14 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
                                           + ", ".join(uncovered),
                                           fix="add its suite to SUITES in tools/doctor.py")]
                                    if uncovered else []) or unproven or waiting
+        record = None
+        if changed and not why:
+            try:
+                record = pinned_record(repo, changed)
+            except ValueError as e:
+                why = [Check("record", BLOCK, "the watcher's record does not parse",
+                             str(e), "restore tools/vector_state from git "
+                                     "(git checkout -- tools/vector_state)")]
         if not changed:
             checks.append(Check("apply", WARN, "--apply: nothing to pin"))
         elif why:
@@ -893,17 +992,43 @@ def run(repo, candidate=False, candidate_dir=None, apply=False, commit_overrides
                                 "the bundle was not changed", why[0].fix))
         else:
             apply_candidate(repo, bundle, manifest, changed, commits)
+            for path, text in record.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
             checks.append(Check(
-                "apply", OK, f"re-pinned {len(changed)} file(s); bundle and "
-                             f"MANIFEST.json rewritten",
+                "apply", OK, f"re-pinned {len(changed)} file(s); bundle, "
+                             f"MANIFEST.json and the watcher's record rewritten",
                 "", "add the revisions to pq_verify/vectors/PROVENANCE.md and an "
                     "entry to CHANGELOG.md, run pytest, then open a PR"))
             # Re-check what was written, from disk, not from memory.
             nb, nm = load_bundle(P["bundles"]), load_json(P["manifest"], {})
-            for c in (check_manifest(nb, nm), check_parse(nb), check_keycheck(nb, "re-pinned")):
+            for c in (check_manifest(nb, nm), check_parse(nb), check_keycheck(nb, "re-pinned"),
+                      check_upstream_state(nm, load_json(P["baseline"], {}),
+                                           load_json(P["history"], {}))[0]):
                 c.key = "after:" + c.key
                 checks.append(c)
     return checks, changed, token(manifest, changed, checks)
+
+
+def parse_commit_arg(arg):
+    """FILE=SHA or FILE=SHA@YYYY-MM-DD: (file, sha, date or None). Raises
+    ValueError for anything else; a date that is not one never dates a change."""
+    name, eq, rest = arg.partition("=")
+    sha, at, date = rest.partition("@")
+    if not eq or not name or not sha:
+        raise ValueError("expected FILE=SHA or FILE=SHA@YYYY-MM-DD")
+    if not all(ch in "0123456789abcdef" for ch in sha) or not 7 <= len(sha) <= 40:
+        raise ValueError(f"{sha!r} is not a commit hash (7 to 40 lowercase hex digits)")
+    if at:
+        digits = date[:4] + date[5:7] + date[8:]
+        try:
+            if not (len(date) == 10 and date[4] == date[7] == "-"
+                    and all(ch in "0123456789" for ch in digits)):
+                raise ValueError
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            raise ValueError(f"{date!r} is not a date (YYYY-MM-DD)") from None
+    return name, sha, (date or None)
 
 
 def render(checks, tok):
@@ -948,17 +1073,27 @@ def main(argv=None):
                          "this re-pin does not repair (a BLOCK of the pinned bundle "
                          "passes only when the candidate replaces every file it "
                          "names), while a suite has not passed the candidate in "
-                         "full, while a change is younger than %d days, or while "
-                         "its NIST commit is unknown" % STABLE_DAYS)
-    ap.add_argument("--commit", action="append", default=[], metavar="FILE=SHA",
-                    help="NIST commit for a changed file, when the API is unreachable")
+                         "full, while a change is younger than %d days or "
+                         "undated, or while its NIST commit is unknown. It "
+                         "rewrites the bundle, MANIFEST.json and the watcher's "
+                         "record of the files it pins" % STABLE_DAYS)
+    ap.add_argument("--commit", action="append", default=[], metavar="FILE=SHA[@DATE]",
+                    help="NIST commit for a changed file, when the API is unreachable, "
+                         "and its date (YYYY-MM-DD, as git log --format=%%cs prints "
+                         "it), which dates the change for the stability check")
     ap.add_argument("--fast", action="store_true",
                     help="skip running the edge-case vectors against the references "
                          "(about 45 s); the edge bundle's digests are still checked")
     ap.add_argument("--json", action="store_true",
                     help="machine-readable; what an agent should read")
     a = ap.parse_args(argv)
-    overrides = dict(x.split("=", 1) for x in a.commit)
+    overrides = {}
+    for x in a.commit:
+        try:
+            name, sha, date = parse_commit_arg(x)
+        except ValueError as e:
+            ap.error(f"--commit {x}: {e}")
+        overrides[name] = {"sha": sha, "date": date}
     try:
         checks, changed, tok = run(a.repo, a.candidate, a.candidate_dir, a.apply,
                                    overrides, skip_edge=a.fast)
