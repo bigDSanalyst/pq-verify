@@ -39,6 +39,13 @@ Three things it tracks that a naive page-watcher would miss:
 
 State is written BEFORE the report is printed, so a broken pipe or a crash
 mid-print cannot lose the baseline and cause everything to re-report.
+
+State is written to tools/vector_state in the checkout this runs from, and
+the weekly workflow commits none of it: main takes changes only through pull
+requests. The record on main moves with each re-pin instead, which
+tools/doctor.py --apply writes for the files it pins, so between re-pins this
+compares NIST against what was last pinned, and reports every week until the
+bundle catches up.
 """
 import hashlib
 import json
@@ -183,10 +190,11 @@ def describe_change(name, old, new, hist):
 def bundle_behind(current, history, manifest_path=MANIFEST):
     """Compare upstream against what pq-verify actually SHIPS.
 
-    The baseline records what the watcher last saw upstream; it says nothing
-    about the bundle. If the baseline is advanced without the bundle being
-    re-cut, every later run compares upstream to baseline, finds them equal,
-    and reports "no change" while users run stale vectors. That happened with
+    The baseline records what NIST published when the record was last made
+    (by a re-pin, or a run of this script); it says nothing about the
+    bundle. If the baseline is advanced without the bundle being re-cut,
+    every later run compares upstream to baseline, finds them equal, and
+    reports "no change" while users run stale vectors. That happened with
     NIST's ad33b3d fix to the ML-KEM encapsulationKeyCheck vectors: the
     shipped "invalid" keys were over-length, so they were rejected on length
     alone and the FIPS 203 §7.2 modulus check was never exercised.

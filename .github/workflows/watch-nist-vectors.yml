@@ -3,8 +3,13 @@ name: Watch NIST ACVP vectors
 # Tells the maintainer when NIST changes the upstream ACVP vectors, so a new
 # pinned snapshot can be cut deliberately. Does NOT modify the shipped bundle.
 #
-# Runs weekly (and on manual trigger). On change: updates the tracked baseline
-# and opens an issue with the diff.
+# Runs weekly (and on manual trigger). On change: opens an issue with the
+# diff, or comments on the one already open. It commits nothing. It used to
+# push its record of NIST (tools/vector_state) to main, which takes changes
+# only through pull requests: every push was refused, and the refusal was
+# printed as "push skipped" in a run that passed. The record now moves with
+# each re-pin, in the re-pin's pull request: tools/doctor.py --apply writes it
+# (docs/REPINNING.md).
 
 on:
   schedule:
@@ -13,7 +18,7 @@ on:
 
 permissions: {}
 
-# Two runs at once would race to push the baseline.
+# Two runs at once would race to open the issue: each would find none open.
 concurrency:
   group: watch-nist-vectors
   cancel-in-progress: false
@@ -23,13 +28,13 @@ jobs:
     name: check NIST vectors for drift
     runs-on: ubuntu-24.04
     permissions:
-      contents: write        # to commit the updated baseline
+      contents: read         # to check out the watcher; it pushes nothing
       issues: write          # to open an issue on change
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: true   # zizmor: ignore[artipacked] the baseline commit below pushes with it
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -54,15 +59,6 @@ jobs:
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           exit 0
 
-      - name: Commit updated baseline (if changed)
-        if: steps.check.outputs.code == '1'
-        run: |
-          git config user.name  "vector-watcher"
-          git config user.email "actions@users.noreply.github.com"
-          git add tools/vector_state/
-          git commit -m "watcher: NIST ACVP vectors changed upstream" || echo "nothing to commit"
-          git push || echo "push skipped"
-
       - name: Open an issue (if changed)
         if: steps.check.outputs.code == '1'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -84,7 +80,8 @@ jobs:
             1. Run the doctor against NIST's current files. It writes nothing:
                \`python3 tools/doctor.py --candidate\`
             2. Read its verdict. Any BLOCK means do not pin; DECIDE on
-               \`stable\` means wait (NIST has reverted these files within a day).
+               \`stable\` means wait until the day it names (NIST has
+               reverted these files within a day).
             3. When it is all ok: \`python3 tools/doctor.py --candidate --apply\`
             4. Record the revisions and release, as in docs/REPINNING.md.`;
             // A stale bundle re-reports every week until it is re-pinned;
