@@ -11,6 +11,41 @@ versioning](https://semver.org/spec/v2.0.0.html).
   [10.5281/zenodo.25073836](https://doi.org/10.5281/zenodo.25073836).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
   name it, replacing v2.22.0's.
+- **The vector watcher commits nothing.** It still opens an issue when NIST
+  changes a vector file, or comments on the one already open, but it no
+  longer pushes, keeps no token in its checkout, and its job can only read
+  the repository. Its record of NIST, `tools/vector_state`, moves with each
+  re-pin instead (below).
+- **`tools/doctor.py --commit FILE=SHA@DATE`** gives the date of a file's NIST
+  commit, as `git log --format=%cs` prints it, where the GitHub API is
+  unreachable. Given without the date, the commit names the file's
+  provenance but does not date the change.
+
+### Fixed
+
+- **The doctor could never let a NIST update be re-pinned.** Its `stable`
+  check dated a change only by the watcher's first sighting of it, which the
+  watcher recorded by pushing to main. Main takes changes only through pull
+  requests: every push was refused (GH013), and the refusal was printed as
+  "push skipped" in a run that passed, as in the run of 2026-12-07 that
+  opened #140. No sighting was ever recorded, so every change stayed "never
+  seen by the watcher" however long NIST had held it, and `--apply` refused
+  it for good. A change is now dated by the NIST commit that made it, or by
+  the watcher's first sighting where that is later, since the bytes cannot
+  have been published before either. The check names the day a change will
+  have held for 14 days, and a change nothing dates is not stable.
+- **After a re-pin, the offline doctor reported that NIST had changed every
+  file the re-pin took.** It compares the bundle with the watcher's record of
+  NIST, which the re-pin left behind. `--apply` now writes that record for
+  each file it pins, as the watcher would: the file's fingerprint and a
+  sighting dated that day. A record file that does not parse refuses
+  `--apply`, with nothing written. The offline check now says how old the
+  record is, as of its oldest sighting, where it said the bundle matched
+  "what the watcher last saw at NIST".
+- **A `--commit` the doctor could not read** ended in a traceback (one
+  without `=`) or went into `MANIFEST.json` as given, though a `nist_commit`
+  there must be 7 to 40 hex digits. It is now refused, with exit status 2,
+  before anything runs.
 
 ## [2.23.0] — 2026-12-11
 

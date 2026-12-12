@@ -4359,9 +4359,13 @@ def _doctor_candidate(tmp_path, mutate):
     return cand
 
 
-def _doctor_run(repo, *argv):
+def _doctor_run(repo, *argv, nist=None):
+    """The doctor's verdict as JSON. `nist` is what its GitHub lookup of each
+    file's NIST commit answers ({file: {"sha", "date", "message"}}); by default
+    nothing, as offline, so no test depends on the network or on NIST's history."""
     import json
     mod, _ = _doctor()
+    mod.nist_commit = lambda name: (nist or {}).get(name)
     with contextlib.redirect_stdout(io.StringIO()) as out:
         code = mod.main(["--repo", str(repo), "--json", *argv])
     doc = json.loads(out.getvalue())
@@ -4695,6 +4699,211 @@ def test_doctor_apply_repairs_what_the_candidate_replaces(tmp_path, monkeypatch,
     assert st["after:manifest"] == st["after:keycheck:re-pinned"] == "ok", st
     assert st.get("after:parse:pinned", "ok") == "ok", st
     assert _doctor_run(repo, "--fast")[2][key] == "ok"
+
+
+def _doctor_check(doc, key):
+    return next(c for c in doc["checks"] if c["check"] == key)
+
+
+def test_doctor_dates_a_change_by_its_nist_commit(tmp_path, monkeypatch):
+    """Issue #140. A change was dated only by the watcher's first sighting,
+    which the watcher records by pushing to main, and main takes changes only
+    through pull requests: no sighting was ever recorded, every change stayed
+    "never seen by the watcher", and --apply was refused however long NIST had
+    held it. The NIST commit that made a change dates it: a sound change NIST
+    made 30 days ago re-pins with no sighting recorded at all."""
+    import datetime, json
+    _doctor_suites_pass(monkeypatch)
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    made = str(datetime.date.today() - datetime.timedelta(days=30))
+    nist = {n: {"sha": "c719d09", "date": made, "message": "RELEASE/v1.1.0.44"}
+            for n in _ENCAPDECAP}
+    repo = _doctor_repo(tmp_path)                        # no sighting recorded
+    code, doc, st = _doctor_run(repo, "--candidate-dir", str(cand), "--apply", "--fast",
+                                nist=nist)
+    assert st["stable"] == st["provenance"] == "ok", _doctor_check(doc, "stable")
+    assert made in _doctor_check(doc, "stable")["headline"]
+    assert st["apply"] == "ok" and code == 0, doc["next"]
+    manifest = json.loads((repo / "pq_verify" / "vectors" / "MANIFEST.json").read_text())
+    assert all(manifest[n]["nist_commit"] == "c719d09" for n in _ENCAPDECAP)
+
+
+def test_doctor_names_the_day_a_recent_change_will_have_held(tmp_path, monkeypatch):
+    """A change NIST made 3 days ago waits: DECIDE, --apply refused, and the
+    check names the day it will have held for STABLE_DAYS, which REPINNING.md
+    tells the maintainer to wait for ("re-run after the date it names")."""
+    import datetime
+    D, _ = _doctor()
+    _doctor_suites_pass(monkeypatch)
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    made = datetime.date.today() - datetime.timedelta(days=3)
+    nist = {n: {"sha": "c719d09", "date": str(made), "message": "m"} for n in _ENCAPDECAP}
+    repo = _doctor_repo(tmp_path)
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, "--candidate-dir", str(cand), "--apply", "--fast",
+                                nist=nist)
+    assert st["stable"] == "DECIDE" and st["apply"] == "BLOCK"
+    stable = _doctor_check(doc, "stable")
+    ready = str(made + datetime.timedelta(days=D.STABLE_DAYS))
+    assert ready in stable["headline"] and ready in stable["fix"], stable
+    assert f"3 days: since {made}, NIST commit c719d09" in stable["detail"]
+    assert _doctor_pinned(repo) == before
+
+
+def test_doctor_counts_the_later_of_commit_and_sighting(tmp_path, monkeypatch):
+    """The bytes cannot have been published before the commit that made them,
+    nor after the watcher first saw them, so the later date counts. Bytes the
+    watcher saw 30 days ago, which a commit 3 days ago restored, have held for
+    3 days; a sighting 3 days after a 30-day-old commit counts 3 days too."""
+    import datetime
+    _doctor_suites_pass(monkeypatch)
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    today = datetime.date.today()
+    for commit_age, seen_age in ((3, 30), (30, 3)):
+        made = str(today - datetime.timedelta(days=commit_age))
+        seen = str(today - datetime.timedelta(days=seen_age))
+        history = {n: {sha: dict(rec, first_seen=seen) for sha, rec in v.items()}
+                   for n, v in _doctor_held(cand).items()}
+        nist = {n: {"sha": "c719d09", "date": made, "message": "m"} for n in _ENCAPDECAP}
+        repo = _doctor_repo(tmp_path / f"commit{commit_age}-seen{seen_age}", history)
+        code, doc, st = _doctor_run(repo, "--candidate-dir", str(cand), "--apply",
+                                    "--fast", nist=nist)
+        assert st["stable"] == "DECIDE" and st["apply"] == "BLOCK", (commit_age, seen_age)
+        assert "(3 days: since " in _doctor_check(doc, "stable")["detail"]
+
+
+def test_doctor_commit_arg_dates_a_change_offline(tmp_path, monkeypatch):
+    """Offline, --commit FILE=SHA@DATE gives a file's NIST commit and its date,
+    as git log --format=%cs prints it: the change is dated and re-pins. A
+    commit given without its date, and no sighting, leaves a change nothing
+    dates: DECIDE, --apply refused, and the fix names the form that dates it."""
+    import datetime, json
+    _doctor_suites_pass(monkeypatch)
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    made = str(datetime.date.today() - datetime.timedelta(days=20))
+    repo = _doctor_repo(tmp_path / "dated")
+    code, doc, st = _doctor_run(repo, "--candidate-dir", str(cand), "--apply", "--fast",
+                                *[a for n in _ENCAPDECAP
+                                  for a in ("--commit", f"{n}=c719d09@{made}")])
+    assert st["stable"] == st["provenance"] == st["apply"] == "ok", doc["next"]
+    manifest = json.loads((repo / "pq_verify" / "vectors" / "MANIFEST.json").read_text())
+    assert all(manifest[n]["nist_commit"] == "c719d09" for n in _ENCAPDECAP)
+
+    repo = _doctor_repo(tmp_path / "undated")
+    before = _doctor_pinned(repo)
+    code, doc, st = _doctor_run(repo, *_doctor_apply_args(cand))     # FILE=abc1234
+    assert st["provenance"] == "ok"
+    assert st["stable"] == "DECIDE" and st["apply"] == "BLOCK"
+    stable = _doctor_check(doc, "stable")
+    assert "3 change(s) nothing dates" in stable["headline"]
+    assert "--commit FILE=SHA@DATE" in stable["fix"]
+    assert _doctor_pinned(repo) == before
+
+
+def test_doctor_apply_writes_the_watchers_record(tmp_path, monkeypatch):
+    """Issue #140. The watcher cannot record what NIST publishes (main takes
+    changes only through pull requests), and --apply left the record behind:
+    right after a re-pin the offline check reported that NIST had changed
+    every file the re-pin took. --apply now records each re-pinned file as
+    the watcher does, fingerprint and sighting, in the same change, and the
+    offline check finds the bundle and the record agree."""
+    import datetime, hashlib, json
+    _doctor_suites_pass(monkeypatch)
+    w = _load_watcher()
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    made = str(datetime.date.today() - datetime.timedelta(days=30))
+    nist = {n: {"sha": "c719d09", "date": made, "message": "m"} for n in _ENCAPDECAP}
+    repo = _doctor_repo(tmp_path)
+    state = repo / "tools" / "vector_state"
+    old_baseline = json.loads((state / "baseline.json").read_text())
+    code, doc, st = _doctor_run(repo, "--candidate-dir", str(cand), "--apply", "--fast",
+                                nist=nist)
+    assert st["apply"] == "ok", doc["next"]
+    assert st["after:upstream"] == "ok", _doctor_check(doc, "after:upstream")
+
+    today = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    baseline = json.loads((state / "baseline.json").read_text())
+    history = json.loads((state / "history.json").read_text())
+    for n in _ENCAPDECAP:
+        raw = (cand / n).read_bytes()
+        assert baseline[n] == w.fingerprint(raw)
+        assert history[n][hashlib.sha256(raw).hexdigest()] == {
+            "first_seen": today, "last_seen": today, "count": 1}
+    assert {k: v for k, v in baseline.items() if k not in _ENCAPDECAP} == \
+        {k: v for k, v in old_baseline.items() if k not in _ENCAPDECAP}
+
+    code, doc, st = _doctor_run(repo, "--fast")
+    assert st["upstream"] == "ok", _doctor_check(doc, "upstream")
+
+
+def test_doctor_apply_refuses_a_watchers_record_that_does_not_parse(tmp_path, monkeypatch):
+    """--apply rewrites the watcher's record with the bundle. A record file
+    that does not parse refuses it, with nothing written, rather than being
+    replaced by one that holds only this re-pin's files."""
+    import datetime
+    _doctor_suites_pass(monkeypatch)
+    cand = _doctor_candidate(tmp_path, lambda doc: None)
+    made = str(datetime.date.today() - datetime.timedelta(days=30))
+    nist = {n: {"sha": "c719d09", "date": made, "message": "m"} for n in _ENCAPDECAP}
+    for broken in ("baseline.json", "history.json"):
+        repo = _doctor_repo(tmp_path / broken)
+        state = repo / "tools" / "vector_state"
+        (state / broken).write_text('{"cut": ')
+        before, record = _doctor_pinned(repo), {p.name: p.read_bytes()
+                                                 for p in state.iterdir()}
+        code, doc, st = _doctor_run(repo, "--candidate-dir", str(cand), "--apply",
+                                    "--fast", nist=nist)
+        assert st["apply"] == "BLOCK" and code == 1, broken
+        assert "does not parse" in _doctor_check(doc, "apply")["headline"]
+        assert _doctor_pinned(repo) == before
+        assert {p.name: p.read_bytes() for p in state.iterdir()} == record
+
+
+def test_doctor_says_how_old_the_watchers_record_is(tmp_path):
+    """The record of NIST on main moves only with a re-pin, so "matches what
+    the watcher last saw at NIST" claimed a sighting nothing recorded. The
+    check says how old the record is: the oldest day any file's recorded
+    bytes were seen."""
+    import json
+    repo = _doctor_repo(tmp_path, json.loads(
+        (_doctor()[1] / "tools" / "vector_state" / "history.json").read_text()))
+    state = repo / "tools" / "vector_state"
+    baseline = json.loads((state / "baseline.json").read_text())
+    history = json.loads((state / "history.json").read_text())
+    oldest = min(history[k][fp["sha256"]]["last_seen"] for k, fp in baseline.items())
+    code, doc, st = _doctor_run(repo, "--fast")
+    up = _doctor_check(doc, "upstream")
+    assert up["status"] == "ok"
+    assert up["headline"] == ("the pinned bundle matches the watcher's record of NIST, "
+                              f"as of {oldest}")
+    del history[sorted(baseline)[0]]                 # one file's sighting unrecorded
+    (state / "history.json").write_text(json.dumps(history))
+    up = _doctor_check(_doctor_run(repo, "--fast")[1], "upstream")
+    assert up["headline"].endswith("which is undated"), up
+
+
+@pytest.mark.parametrize("arg", [
+    "ML-KEM-keyGen-FIPS203/prompt.json",                     # no commit
+    "ML-KEM-keyGen-FIPS203/prompt.json=",
+    "=c719d09",                                              # no file
+    "ML-KEM-keyGen-FIPS203/prompt.json=C719D09",             # not lowercase hex
+    "ML-KEM-keyGen-FIPS203/prompt.json=c719",                # under 7 digits
+    "ML-KEM-keyGen-FIPS203/prompt.json=c719d09@",
+    "ML-KEM-keyGen-FIPS203/prompt.json=c719d09@2026-13-01",
+    "ML-KEM-keyGen-FIPS203/prompt.json=c719d09@20261201",
+    "ML-KEM-keyGen-FIPS203/prompt.json=c719d09@2026-W49-1",
+])
+def test_doctor_refuses_a_commit_arg_it_cannot_read(tmp_path, arg):
+    """A --commit the doctor cannot read is refused before anything runs
+    (exit 2). One without "=" ended in a traceback, and any other value was
+    taken as given: into MANIFEST.json, whose nist_commit is 7 to 40 hex
+    digits, and, with the date, into the stability check."""
+    D, _ = _doctor()
+    with contextlib.redirect_stderr(io.StringIO()) as err, \
+            pytest.raises(SystemExit) as e:
+        D.main(["--repo", str(tmp_path), "--commit", arg])
+    assert e.value.code == 2
+    assert "--commit" in err.getvalue()
 
 
 def test_doctor_apply_refuses_a_block_that_names_no_repair(tmp_path, monkeypatch):
@@ -7881,8 +8090,8 @@ def test_every_action_is_pinned_to_a_commit():
 def test_every_checkout_says_whether_it_keeps_the_token():
     """actions/checkout leaves the job's token in .git/config unless told not
     to, where every later step, a build dependency's install script included,
-    can read it. Each checkout says so; only the vector watcher, which pushes
-    its baseline, keeps it."""
+    can read it. Each checkout says so, and none keeps it: the vector watcher,
+    the one that did, pushed its baseline to main, which refused every push."""
     import re
     unsaid, keeps = [], []
     for f in _actions_files():
@@ -7895,7 +8104,24 @@ def test_every_checkout_says_whether_it_keeps_the_token():
                 elif m.group(1) == "true":
                     keeps.append(f.name)
     assert not unsaid, unsaid
-    assert keeps == ["watch-nist-vectors.yml"], keeps
+    assert keeps == [], keeps
+
+
+def test_the_vector_watcher_commits_nothing():
+    """Issue #140. The watcher pushed its record of NIST to main, which takes
+    changes only through pull requests (GH013): every push was refused, the
+    refusal was printed as "push skipped", and the run passed. It commits
+    nothing now and cannot write the repository; the record moves with each
+    re-pin, which tools/doctor.py --apply writes. It still reports a change."""
+    import pathlib, re
+    root = pathlib.Path(__file__).resolve().parent.parent
+    text = (root / ".github" / "workflows" / "watch-nist-vectors.yml").read_text()
+    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+    assert not re.search(r"\bgit\s+(push|commit)\b", code), "the watcher commits again"
+    assert not re.search(r"contents:\s*write", code)
+    assert re.search(r"contents:\s*read", code)
+    assert re.search(r"name: Open an issue \(if changed\)\n\s+if: steps\.check\.outputs"
+                     r"\.code == '1'\n", code), "the issue no longer opens on a change"
 
 
 # ----------------------------------------------------------------------
