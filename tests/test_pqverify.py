@@ -3700,7 +3700,7 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     assert len({fp["pqVerifyFinding/v2"] for fp in fps}) == len(run["results"]) == 3
     assert {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
             for r in run["results"]} == {"lib.so"}
-    # the input-check failure keeps its rule
+    # the input-check failure is scheme conformance, not a leak
     (conf,) = by_rule["PQV016"]  # SchemeConformanceFailure
     assert conf["message"]["text"] == ("stage edgeEk: accepted 892 of 892 invalid "
                                        "encapsulation keys (Wycheproof/CCTV, FIPS 203 §7.2)"

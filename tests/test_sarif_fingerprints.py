@@ -84,9 +84,9 @@ def test_each_finding_carries_its_identity_where_code_scanning_reads_it():
     got none, and code scanning never read pqVerifyFinding/v1 or /v2. The
     identity is written under both keys now, with one value."""
     notes = [{"rule": "PQV012", "fn": "poly_compress", "text": "a"}]
-    run = _run(_result(findings=[("PQV001", "stage:keyGen", "stage keyGen: 15/25")],
+    run = _run(_result(findings=[("PQV016", "stage:keyGen", "stage keyGen: 15/25")],
                        notes_sarif=notes))
-    assert [r["ruleId"] for r in run["results"]] == ["PQV001", "PQV012"]
+    assert [r["ruleId"] for r in run["results"]] == ["PQV016", "PQV012"]
     for res in run["results"]:
         fps = res["partialFingerprints"]
         assert set(fps) == {FP, "primaryLocationLineHash"} and FP == "pqVerifyFinding/v2"
@@ -97,9 +97,9 @@ def test_each_finding_carries_its_identity_where_code_scanning_reads_it():
 
 def test_distinct_findings_have_distinct_fingerprints():
     """Two failing stages of one audit: one rule, two findings, two
-    identities. Under v1 both were "build/lib.so:PQV001"."""
-    run = _run(_result(findings=[("PQV001", "stage:keyGen", "stage keyGen: 15/25"),
-                                 ("PQV001", "stage:encaps", "stage encaps: 15/25")]))
+    identities. Under v1 both were "build/lib.so:PQV016"."""
+    run = _run(_result(findings=[("PQV016", "stage:keyGen", "stage keyGen: 15/25"),
+                                 ("PQV016", "stage:encaps", "stage encaps: 15/25")]))
     a, b = _fps(run)
     assert a != b
 
@@ -107,27 +107,27 @@ def test_distinct_findings_have_distinct_fingerprints():
 def test_a_finding_keeps_its_fingerprint_when_another_is_fixed():
     """Fixing one finding leaves the others' fingerprints as they were: a
     finding is its key, not its place among the findings of its rule."""
-    both = _run(_result(findings=[("PQV001", "stage:keyGen", "a"),
-                                  ("PQV001", "stage:encaps", "b")]))
-    one = _run(_result(findings=[("PQV001", "stage:encaps", "b")]))
+    both = _run(_result(findings=[("PQV016", "stage:keyGen", "a"),
+                                  ("PQV016", "stage:encaps", "b")]))
+    one = _run(_result(findings=[("PQV016", "stage:encaps", "b")]))
     assert _fps(one) == _fps(both)[1:]
 
 
 def test_a_finding_keeps_its_fingerprint_when_its_numbers_and_words_change():
-    one = _run(_result(findings=[("PQV001", "stage:keyGen",
+    one = _run(_result(findings=[("PQV016", "stage:keyGen",
                                   "stage keyGen: 15/25 outputs match NIST")]))
-    two = _run(_result(findings=[("PQV001", "stage:keyGen",
+    two = _run(_result(findings=[("PQV016", "stage:keyGen",
                                   "stage keyGen: 3/25 outputs match NIST; first: tcId 4")]))
     assert _fps(one) == _fps(two)
 
 
 def test_each_part_of_the_identity_counts():
     base = dict(target="build/lib.so", subject="ML-KEM-768",
-                findings=[("PQV001", "stage:keyGen", "x")])
+                findings=[("PQV016", "stage:keyGen", "x")])
     seen = {_fps(_run(_result(**base)))[0]}
     for change in ({"target": "build/other.so"}, {"subject": "ML-KEM-512"},
                    {"findings": [("PQV004", "stage:keyGen", "x")]},
-                   {"findings": [("PQV001", "stage:decaps", "x")]}):
+                   {"findings": [("PQV016", "stage:decaps", "x")]}):
         fp = _fps(_run(_result(**dict(base, **change))))[0]
         assert fp not in seen, change
         seen.add(fp)
@@ -154,7 +154,7 @@ def test_two_findings_with_one_identity_are_told_apart_by_their_order():
     # the first keeps the fingerprint it has alone
     assert _fps(run)[0] == _fps(_run(_result(findings=twice[:1])))[0]
     # and two results of one run are counted together, a subject of None as ""
-    one = _result(findings=[("PQV001", "stage:keyGen", "x")])
+    one = _result(findings=[("PQV016", "stage:keyGen", "x")])
     assert len(set(_fps(_run(one, dict(one))))) == 2
     assert len(set(_fps(_run(dict(one, subject=None), dict(one, subject=""))))) == 2
 
@@ -162,14 +162,14 @@ def test_two_findings_with_one_identity_are_told_apart_by_their_order():
 def test_review_notes_are_keyed_by_their_function():
     notes = [{"rule": "PQV012", "fn": "poly_compress", "text": "a"},
              {"rule": "PQV012", "fn": "rej_uniform", "text": "b"}]
-    run = _run(_result(findings=[("PQV001", "stage:decaps", "x")], notes_sarif=notes))
-    assert [r["ruleId"] for r in run["results"]] == ["PQV001", "PQV012", "PQV012"]
+    run = _run(_result(findings=[("PQV016", "stage:decaps", "x")], notes_sarif=notes))
+    assert [r["ruleId"] for r in run["results"]] == ["PQV016", "PQV012", "PQV012"]
     assert len(set(_fps(run))) == 3
-    again = _run(_result(findings=[("PQV001", "stage:decaps", "y")],
+    again = _run(_result(findings=[("PQV016", "stage:decaps", "y")],
                          notes_sarif=[dict(n, text="z") for n in notes]))
     assert _fps(again) == _fps(run)
     # a note keeps its fingerprint when the one before it goes
-    alone = _run(_result(findings=[("PQV001", "stage:decaps", "x")], notes_sarif=notes[1:]))
+    alone = _run(_result(findings=[("PQV016", "stage:decaps", "x")], notes_sarif=notes[1:]))
     assert _fps(alone) == [_fps(run)[0], _fps(run)[2]]
 
 
@@ -180,7 +180,7 @@ def test_one_file_named_three_ways_is_one_target(tmp_path, monkeypatch):
     lib.parent.mkdir()
     lib.write_bytes(b"\x7fELF")
     monkeypatch.chdir(tmp_path)
-    runs = [_run(_result(target=t, findings=[("PQV001", "stage:keyGen", "x")]))
+    runs = [_run(_result(target=t, findings=[("PQV016", "stage:keyGen", "x")]))
             for t in ("build/lib.so", "./build/lib.so", str(lib))]
     assert {_where(r["results"][0]) for r in runs} == {("build/lib.so", None)}
     assert len({tuple(_fps(r)) for r in runs}) == 1
@@ -188,7 +188,7 @@ def test_one_file_named_three_ways_is_one_target(tmp_path, monkeypatch):
 
 def test_two_libraries_with_one_name_are_two_targets(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    finding = [("PQV001", "stage:keyGen", "x")]
+    finding = [("PQV016", "stage:keyGen", "x")]
     a, b = (_run(_result(target=f"{d}/libpqc.so", findings=finding)) for d in "ab")
     assert _where(a["results"][0]) == ("a/libpqc.so", None)
     assert _where(b["results"][0]) == ("b/libpqc.so", None)
@@ -201,7 +201,7 @@ def test_a_target_outside_the_working_directory_is_named_by_its_absolute_path(
     monkeypatch.chdir(tmp_path / "work")
     lib = tmp_path / "elsewhere" / "lib.so"
     for named in (str(lib), os.path.join("..", "elsewhere", "lib.so")):
-        run = _run(_result(target=named, findings=[("PQV001", "stage:keyGen", "x")]))
+        run = _run(_result(target=named, findings=[("PQV016", "stage:keyGen", "x")]))
         art = run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]
         assert art == {"uri": _uri(lib)}
 
@@ -225,8 +225,8 @@ def test_a_moved_source_finding_keeps_its_fingerprint(tmp_path, monkeypatch):
 def test_source_root_is_declared_where_it_is_used(tmp_path):
     root = tmp_path / "repo"
     inside, outside = root / "build" / "lib.so", tmp_path / "other" / "lib.so"
-    run = _run(_result(target=str(inside), findings=[("PQV001", "stage:keyGen", "x")]),
-               _result(target=str(outside), findings=[("PQV001", "stage:keyGen", "x")]),
+    run = _run(_result(target=str(inside), findings=[("PQV016", "stage:keyGen", "x")]),
+               _result(target=str(outside), findings=[("PQV016", "stage:keyGen", "x")]),
                source_root=str(root))
     a, b = (r["locations"][0]["physicalLocation"]["artifactLocation"]
             for r in run["results"])
@@ -234,7 +234,7 @@ def test_source_root_is_declared_where_it_is_used(tmp_path):
     assert b == {"uri": _uri(outside)}
     assert run["originalUriBaseIds"] == {"%SRCROOT%": {"uri": _uri(root) + "/"}}
     # without one, no base is named and none is declared
-    plain = _run(_result(target=str(inside), findings=[("PQV001", "stage:keyGen", "x")]))
+    plain = _run(_result(target=str(inside), findings=[("PQV016", "stage:keyGen", "x")]))
     assert "originalUriBaseIds" not in plain
     assert "uriBaseId" not in plain["results"][0]["locations"][0]["physicalLocation"][
         "artifactLocation"]
