@@ -139,6 +139,65 @@ jobs:
                        END { exit !found }' analyses.txt
           test "$(cut -f1 analyses.txt | sort -u | wc -l)" -ge 2
 
+      # mlkem-native's ML-KEM-768, fetched and compiled as the vendor audits do,
+      # at the commit tools/vendor_audits.json pins: it passes every stage of
+      # the KEM audit, constant time included.
+      - name: Build mlkem-native's ML-KEM-768 at its pinned commit
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          sys.path.insert(0, "tools")
+          import vendor_audit
+          rows = json.load(open("tools/vendor_audits.json"))["audits"]
+          row = next(r for r in rows if r["build"] == "mlkem-native")
+          vendor_audit.fetch(row["url"], row["commit"], "build/mlkem-native")
+          print(vendor_audit.build("mlkem-native", "build/mlkem-native", "ML-KEM-768", "build"))
+          PY
+
+      # The KEM audit with constant-time: the Action installs valgrind and gdb,
+      # and pq-verify runs Encaps and Decaps under memcheck. The library
+      # passes, so its SARIF carries no result and opens no alert; it goes to
+      # code scanning under a category of its own, the job's third.
+      - name: "The Action: a KEM audit with constant-time"
+        id: ct
+        uses: ./   # zizmor: ignore[self-repository] the Action as checked out at the commit under test
+        with:
+          version: git:${{ env.HEAD_SHA }}
+          acvp: "false"
+          audit: kem
+          library: build/mlkem-native768.so
+          param-set: ML-KEM-768
+          constant-time: "true"
+          sarif-file: pq-verify-ct.sarif
+          json-file: pq-verify-ct.json
+          category: pq-verify-action-selftest-constant-time
+
+      # Its report has both constant-time stages, passed: the check ran.
+      - name: It ran the constant-time check and verified, and its SARIF reached code scanning
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MERGE_SHA: ${{ github.sha }}
+          VERIFIED: ${{ steps.ct.outputs.verified }}
+          FINDINGS: ${{ steps.ct.outputs.findings }}
+        run: |
+          echo "verified=$VERIFIED findings=$FINDINGS"
+          test "$VERIFIED" = true
+          test "$FINDINGS" = 0
+          python3 - <<'PY'
+          import json
+          stages = json.load(open("pq-verify-ct.json"))["stages"]
+          ct = {k: v for k, v in stages.items() if k.startswith("ct:")}
+          print(ct)
+          assert ct == {"ct:encaps": {"passed": 1, "total": 1},
+                        "ct:decaps": {"passed": 1, "total": 1}}, ct
+          PY
+          gh api "repos/$REPO/code-scanning/analyses?tool_name=pq-verify&per_page=100" \
+            --jq '.[] | select(.commit_sha == env.HEAD_SHA or .commit_sha == env.MERGE_SHA)
+                  | [.category, .analysis_key, .created_at] | @tsv' | tee ct-analyses.txt
+          awk -F '\t' '$1 ~ /^pq-verify-action-selftest-constant-time\/?$/ { found = 1 }
+                       END { exit !found }' ct-analyses.txt
+
       # A transcript written to act on this log, in both of the runner's
       # command forms, each setting the output `verified`. The Action then stops
       # early, with exit 2, for a library that is not there, before it writes
