@@ -1,5 +1,5 @@
-# Keeps the CI actions current. A verification tool's own supply chain should
-# not be the weakest link in it.
+# Keeps the CI actions and the container image's base current. A
+# verification tool's own supply chain should not be the weakest link in it.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -15,3 +15,14 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+  # The Dockerfile's base, python:3.12-slim, is pinned by digest, and a digest
+  # never moves by itself: without this its Debian and Python fixes never
+  # arrive. Dependabot proposes the new digest, under the same cooldown.
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "docker"

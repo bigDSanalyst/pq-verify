@@ -65,9 +65,12 @@ versioning](https://semver.org/spec/v2.0.0.html).
   `constraints-reference.txt` pins, on `python:3.12-slim` pinned by digest, and
   runs `pq-verify` as a user that is not root; `.dockerignore` keeps the build
   context to the wheel and that file. A new job in `release.yml`, after the
-  build job, checks the `dist` artifact against `SHA256SUMS.txt`, builds the
-  image from it, pushes it to `ghcr.io/bigdsanalyst/pq-verify:<version>` and
-  attests its build provenance. Pull requests build it and run it, through the
+  build job, checks the `dist` artifact against `SHA256SUMS.txt` and verifies
+  the wheel's attestation (SLSA provenance signed by `release.yml`, for the
+  released commit, on a runner GitHub hosts), since the checksums come in the
+  artifact with the wheel. It then builds the image from it, pushes it to
+  `ghcr.io/bigdsanalyst/pq-verify:<version>` and attests its build provenance.
+  Dependabot proposes new digests for the base image. Pull requests build it and run it, through the
   NIST suites with no network, and push nothing (`oci-image.yml`). The first
   image will be the next release's.
 
