@@ -216,8 +216,8 @@ def test_source_audit_files_every_finding_it_words_as_pqv010(tmp_path, monkeypat
 def test_contained_audit_files_what_its_filter_stopped_as_pqv011():
     """The contained worker's containment stage (a system call its filter
     stopped, or a process left behind) was PQV011 through its words "stage
-    containment". Every other stage of the harness report is PQV001, so the
-    builder names this one; its bounds stage stays PQV001."""
+    containment". Every other stage of the harness report is PQV016, so the
+    builder names this one; its bounds stage is PQV016."""
     r = {"status": "FINDINGS PRESENT", "verified": False, "parameter_set": "ML-KEM-512",
          "passed": 1, "total": 3,
          "detail": {"keyGen": (1, 1), "containment": (0, 1), "bounds": (0, 1)},
@@ -228,7 +228,7 @@ def test_contained_audit_files_what_its_filter_stopped_as_pqv011():
     doc = report.to_json_contained_audit(r)
     assert [(f.split(": ")[1], rule) for f, rule in zip(doc["findings"],
                                                         doc["finding_rules"])] \
-        == [("stage containment", "PQV011"), ("stage bounds", "PQV001")]
+        == [("stage containment", "PQV011"), ("stage bounds", "PQV016")]
 
 
 # -- the rows whose rule changes -----------------------------------------------

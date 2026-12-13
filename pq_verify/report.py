@@ -216,6 +216,23 @@ RULES = {
                  "other check that could not verify, is PQV000."),
         "level": "error",
     },
+    "PQV016": {
+        "name": "SchemeConformanceFailure",
+        "short": ("A library's output or verdict differs from its scheme's standard "
+                  "or the pinned vectors"),
+        "full": ("The library did not do what its scheme requires: an output "
+                 "differs from the pinned vectors (NIST's, Wycheproof's, CCTV's "
+                 "or a reference's known answers), it accepted a key or a "
+                 "signature the standard refuses or refused one it accepts, or "
+                 "it wrote outside a buffer of the size the standard gives. "
+                 "pq-verify files here the failing stages of --audit-kem, "
+                 "--audit-slhdsa, --audit-fndsa (draft), --audit-mceliece and "
+                 "--audit-hqc, and every failing stage of a harness or contained "
+                 "audit but containment (PQV011), ML-DSA's included. --audit-dsa "
+                 "files ML-DSA's under PQV008, and --audit-hbs LMS/XMSS's under "
+                 "PQV009. PQV001 is the NTT's own rule."),
+        "level": "error",
+    },
 }
 
 # Routing: a finding carries its rule and its key. Each emitter names both at
@@ -560,10 +577,12 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
         doc["decaps_not_run"] = result["decaps_not_run"]
     keycheck = result.get("keycheck") or {}
     doc["keycheck"] = keycheck
-    # Every finding names its rule. The rows text routing filed PQV001
-    # through its fallback keep PQV001: rules of their own for this audit's
-    # conformance and edge-acceptance rows are separate work. The one row
-    # that changes is the constant-time check that could not run: PQV015.
+    # Every finding names its rule. Where the library differs from what
+    # ML-KEM requires -- NIST's stages, the Wycheproof/CCTV edge cases, the
+    # accumulated vectors, the key checks, the bounds stage -- it is PQV016,
+    # SchemeConformanceFailure; PQV001 is the NTT's own rule. A constant-time
+    # check that could not run is PQV015, a division on a secret PQV013, any
+    # other secret dependence PQV014, and a stage nothing checked PQV000.
     findings, finding_rules, finding_keys = [], [], []
     edge = result.get("edge") or {}
     if edge:
@@ -582,11 +601,11 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
         if v[0] == v[1]:
             continue
         if k in _edge_msg:
-            add_finding(findings, finding_rules, finding_keys, "PQV001", f"stage:{k}",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         _edge_msg[k](v[0], v[1]))
             continue
         if k == "accumulated":
-            add_finding(findings, finding_rules, finding_keys, "PQV001", "stage:accumulated",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", "stage:accumulated",
                         "stage accumulated: "
                         + (result.get("accumulated") or {}).get(
                             "detail", "CCTV accumulated vectors did not match"))
@@ -619,7 +638,7 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
             continue
         if k == "bounds":
             from .bounds import finding as _bounds_finding
-            add_finding(findings, finding_rules, finding_keys, "PQV001", "stage:bounds",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", "stage:bounds",
                         _bounds_finding(result["bounds"]))
             continue
         if k.startswith("not_run:"):
@@ -633,18 +652,18 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
             continue
         m = keycheck.get(k)
         if m is None:
-            add_finding(findings, finding_rules, finding_keys, "PQV001", f"stage:{k}",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         f"stage {k}: {v[0]}/{v[1]} match NIST byte-for-byte")
             continue
         sec = "7.2" if k == "ekCheck" else "7.3"
         if m.get("accepted_invalid"):
-            add_finding(findings, finding_rules, finding_keys, "PQV001",
+            add_finding(findings, finding_rules, finding_keys, "PQV016",
                         f"stage:{k}:accepted_invalid",
                         f"stage {k}: accepted {m['accepted_invalid']} key(s) NIST marks "
                         f"invalid (FIPS 203 §{sec}); this API does not perform the "
                         f"input check, so every caller must")
         if m.get("rejected_valid"):
-            add_finding(findings, finding_rules, finding_keys, "PQV001",
+            add_finding(findings, finding_rules, finding_keys, "PQV016",
                         f"stage:{k}:rejected_valid",
                         f"stage {k}: rejected {m['rejected_valid']} key(s) NIST marks valid")
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
@@ -908,7 +927,7 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            add_finding(findings, finding_rules, finding_keys, "PQV001", f"stage:{k}",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         f"FN-DSA (draft): stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
@@ -960,7 +979,7 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
     for k, v in (result.get("detail") or {}).items():
         if k == "bounds":
             from .bounds import finding as _bounds_finding
-            add_finding(findings, finding_rules, finding_keys, "PQV001", "stage:bounds",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", "stage:bounds",
                         "SLH-DSA: " + _bounds_finding(result["bounds"]))
             continue
         if k.startswith(_coverage.NOT_RUN):
@@ -970,7 +989,7 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            add_finding(findings, finding_rules, finding_keys, "PQV001", f"stage:{k}",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         f"SLH-DSA: stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
@@ -1067,7 +1086,7 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
         elif v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            add_finding(findings, finding_rules, finding_keys, "PQV001", f"stage:{k}",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         f"Classic McEliece: stage {k}: {v[0]}/{v[1]}{where}")
     outcomes = result.get("outcomes")
     if not isinstance(outcomes, dict):
@@ -1158,7 +1177,7 @@ def to_json_hqc_audit(result, artifact=None, param_set=None, library=None, reaso
         if v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
-            add_finding(findings, finding_rules, finding_keys, "PQV001", f"stage:{k}",
+            add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         f"HQC: stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
@@ -1205,9 +1224,12 @@ def to_json_harness_audit(result, artifact=None):
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
             # The contained worker's own stage, what its filter stopped or a
-            # process left behind, is PQV011; every other stage is PQV001.
+            # process left behind, is PQV011; every other stage is PQV016,
+            # ML-DSA's included. This report does not tell ML-DSA from other
+            # schemes; filing an ML-DSA harness's stages under PQV008, as
+            # --audit-dsa does, is deferred.
             add_finding(findings, finding_rules, finding_keys,
-                        "PQV011" if k == "containment" else "PQV001", f"stage:{k}",
+                        "PQV011" if k == "containment" else "PQV016", f"stage:{k}",
                         f"{result.get('parameter_set')}: stage {k}: {v[0]}/{v[1]}{where}")
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
@@ -1589,6 +1611,8 @@ def to_sarif(results, tool_version="unknown", source_root=None, artifact=None):
                                                    f"note:{note.get('fn', '')}"),
             })
 
+    # The rules the run's results name, and no others. A clean run declares
+    # none: it used to declare PQV001, NttMismatch, which nothing had filed.
     rules = [{
         "id": rid,
         "name": RULES[rid]["name"],
@@ -1596,13 +1620,7 @@ def to_sarif(results, tool_version="unknown", source_root=None, artifact=None):
         "fullDescription": {"text": RULES[rid]["full"]},
         "defaultConfiguration": {"level": RULES[rid]["level"]},
         "properties": {"tags": ["cryptography", "post-quantum", "correctness"]},
-    } for rid in sorted(used)] or [{
-        "id": "PQV001",
-        "name": RULES["PQV001"]["name"],
-        "shortDescription": {"text": RULES["PQV001"]["short"]},
-        "fullDescription": {"text": RULES["PQV001"]["full"]},
-        "defaultConfiguration": {"level": "error"},
-    }]
+    } for rid in sorted(used)]
 
     run_artifacts = []
     if artifact and artifact.get("bound") and artifact.get("path"):
