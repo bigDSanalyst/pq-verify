@@ -390,10 +390,11 @@ step. A complete workflow is in
 ## Container image
 
 From the release after v2.23.0, each release is also an OCI image on GitHub's
-container registry. `release.yml` builds it from the release's own wheel (the
-attested bytes `SHA256SUMS.txt` names, not a rebuild from source), pushes it,
-and attests it; pull requests build and run it and push nothing. Releases up
-to v2.23.0 have no image.
+container registry. `release.yml` builds it from the release's own wheel, not a
+rebuild from source, once it has verified that wheel's attestation: SLSA
+provenance signed by `release.yml` for the released commit. It then pushes the
+image and attests it; pull requests build and run it and push nothing. Releases
+up to v2.23.0 have no image.
 
 ```bash
 docker run --rm ghcr.io/bigdsanalyst/pq-verify:<version> --acvp-all
@@ -403,7 +404,8 @@ gh attestation verify oci://ghcr.io/bigdsanalyst/pq-verify:<version> --repo bigD
 ```
 
 The image runs `pq-verify` as a user that is not root (`pqv`, uid 10001), in
-`/work`, on `python:3.12-slim` pinned by digest. It carries gcc, g++ and
+`/work`, on `python:3.12-slim` pinned by digest, which Dependabot proposes
+updates to. It carries gcc, g++ and
 binutils, which pq-verify compiles its engines and drivers with, and the
 `[full]` extras at the versions `constraints-reference.txt` pins. It does not
 carry valgrind, gdb, CBMC, Z3 or Coq, so `--constant-time` and `--audit-source`

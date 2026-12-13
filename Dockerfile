@@ -4,7 +4,8 @@
 # The build context is the wheel in dist/ and the constraints file, nothing
 # else (.dockerignore), so the image cannot be built from this checkout's
 # source. release.yml's image job builds it from the wheel its build job made
-# and attested, the bytes SHA256SUMS.txt names, and pushes it to GHCR.
+# and attested, once it has verified that attestation, and pushes it to GHCR.
+# Dependabot proposes new digests for the base below.
 # oci-image.yml builds a pull request's wheel the same way, and pushes
 # nothing. To build one yourself:
 #

@@ -249,9 +249,9 @@ jobs:
           path: dist/*
 
   # The container image (Dockerfile), built from the wheel the build job made
-  # and attested -- the bytes the release ships and SHA256SUMS.txt names, not
-  # a rebuild -- and pushed to GHCR under the release's version, with SLSA
-  # provenance of its own. Verifiable by anyone, with no trust in this repo:
+  # and attested, once that attestation is verified -- the bytes the release
+  # ships, not a rebuild -- and pushed to GHCR under the release's version,
+  # with SLSA provenance of its own. Verifiable by anyone, with no trust in this repo:
   #   gh attestation verify oci://ghcr.io/bigdsanalyst/pq-verify:<v> \
   #      --repo bigDSanalyst/pq-verify
   # Pull requests build and run the same Dockerfile, and push nothing
@@ -277,11 +277,23 @@ jobs:
           name: dist
           path: dist
 
-      - name: The wheel must be the one the release published
+      # The checksums came in the artifact with the wheel, and would change
+      # with it; the wheel's attestation would not. Before anything is built,
+      # the wheel must carry SLSA provenance signed by this workflow, for the
+      # released commit, on a runner GitHub hosts.
+      - name: The wheel must be the one this release attested
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
         run: |
           set -euo pipefail
           cd dist
           sha256sum -c SHA256SUMS.txt
+          for whl in ./*.whl; do
+            gh attestation verify "$whl" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$SHA" --deny-self-hosted-runners
+          done
 
       - name: Build the image from it, and run it
         id: image
