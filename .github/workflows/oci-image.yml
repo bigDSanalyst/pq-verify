@@ -1,0 +1,59 @@
+# The container image (Dockerfile), built and run on a pull request, and
+# pushed nowhere: the job can only read the repository and holds no registry
+# login. A release publishes the image, from the wheel its build job made and
+# attested (release.yml's image job); nothing here does.
+name: OCI image
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "constraints-reference.txt"
+      - "pyproject.toml"
+      - "pq_verify/**"
+      - ".github/workflows/oci-image.yml"
+      - ".github/workflows/release.yml"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  image:
+    name: the image builds and runs (no push)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"     # built at the declared floor, as release.yml builds
+
+      # The wheel, built as release.yml's build job builds it. The image
+      # installs it, and nothing else from this checkout (.dockerignore).
+      - name: Build the wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel
+
+      - name: Build the image from it
+        run: docker build --tag pq-verify-pr .
+
+      # It reports this checkout's version, runs as a user that is not root,
+      # and passes the NIST suites with no network, with what it carries.
+      - name: It runs, not as root, and passes the NIST suites offline
+        run: |
+          set -euo pipefail
+          WANT=$(grep -m1 '^version = ' pyproject.toml | cut -d'"' -f2)
+          GOT=$(docker run --rm pq-verify-pr --version)
+          echo "$GOT"
+          test "$GOT" = "pq-verify $WANT"
+          test "$(docker run --rm --entrypoint id pq-verify-pr -u)" != 0
+          docker run --rm --network none pq-verify-pr --acvp-all --fail-on-finding

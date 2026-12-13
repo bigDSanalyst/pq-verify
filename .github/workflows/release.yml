@@ -248,6 +248,81 @@ jobs:
           name: dist
           path: dist/*
 
+  # The container image (Dockerfile), built from the wheel the build job made
+  # and attested -- the bytes the release ships and SHA256SUMS.txt names, not
+  # a rebuild -- and pushed to GHCR under the release's version, with SLSA
+  # provenance of its own. Verifiable by anyone, with no trust in this repo:
+  #   gh attestation verify oci://ghcr.io/bigdsanalyst/pq-verify:<v> \
+  #      --repo bigDSanalyst/pq-verify
+  # Pull requests build and run the same Dockerfile, and push nothing
+  # (oci-image.yml).
+  image:
+    name: container image to GHCR
+    needs: build
+    if: ${{ !inputs.publish_only }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read         # the Dockerfile, at the released commit
+      packages: write        # push the image to GHCR
+      id-token: write        # OIDC, for signing the attestation
+      attestations: write    # store the image's SLSA provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ needs.build.outputs.sha }}
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: The wheel must be the one the release published
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Build the image from it, and run it
+        id: image
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build --build-arg "VERSION=$VERSION" --tag "$IMAGE:$VERSION" .
+          test "$(docker run --rm "$IMAGE:$VERSION" --version)" = "pq-verify $VERSION"
+          test "$(docker run --rm --entrypoint id "$IMAGE:$VERSION" -u)" != 0
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Push it to GHCR
+        id: push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          IMAGE: ${{ steps.image.outputs.image }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION" | tee push.log
+          docker logout ghcr.io
+          # The digest the registry gave what was pushed: what the tag
+          # resolves to, and what the attestation names.
+          DIGEST=$(grep -oE 'digest: sha256:[0-9a-f]{64}' push.log | tail -1 | cut -d' ' -f2 || true)
+          if [ -z "$DIGEST" ]; then
+            REF=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$VERSION")
+            DIGEST=${REF#*@}
+          fi
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+
   pypi:
     name: publish to PyPI
     needs: build

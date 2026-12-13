@@ -387,6 +387,35 @@ step. A complete workflow is in
 
 ---
 
+## Container image
+
+From the release after v2.23.0, each release is also an OCI image on GitHub's
+container registry. `release.yml` builds it from the release's own wheel (the
+attested bytes `SHA256SUMS.txt` names, not a rebuild from source), pushes it,
+and attests it; pull requests build and run it and push nothing. Releases up
+to v2.23.0 have no image.
+
+```bash
+docker run --rm ghcr.io/bigdsanalyst/pq-verify:<version> --acvp-all
+docker run --rm --network none -v "$PWD/build:/work/build:ro" \
+    ghcr.io/bigdsanalyst/pq-verify:<version> --audit-kem build/libmlkem768.so ML-KEM-768
+gh attestation verify oci://ghcr.io/bigdsanalyst/pq-verify:<version> --repo bigDSanalyst/pq-verify
+```
+
+The image runs `pq-verify` as a user that is not root (`pqv`, uid 10001), in
+`/work`, on `python:3.12-slim` pinned by digest. It carries gcc, g++ and
+binutils, which pq-verify compiles its engines and drivers with, and the
+`[full]` extras at the versions `constraints-reference.txt` pins. It does not
+carry valgrind, gdb, CBMC, Z3 or Coq, so `--constant-time` and `--audit-source`
+report in it that they could not run. A library you audit must run on the
+image's Debian, and a report written to a mounted directory needs one that uid
+10001 can write, or `--user "$(id -u):$(id -g)"`. With `--network none` and a
+read-only mount, as above, the library under audit reaches neither the
+network nor your other files; how well the container confines it is up to
+your container runtime.
+
+---
+
 ## Machine-readable output
 
 ```bash
