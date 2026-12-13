@@ -1,0 +1,6 @@
+# The image is built from a wheel, never from this checkout's source: its
+# build context is the wheel in dist/ and the constraints its reference
+# implementations are pinned to, and nothing else.
+*
+!dist/*.whl
+!constraints-reference.txt
