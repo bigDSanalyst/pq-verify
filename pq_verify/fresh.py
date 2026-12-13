@@ -9,7 +9,7 @@ questions whose answers exist nowhere until the auditor computes them.
 
 This module makes them:
 
-    pq-verify --emit-prompt ML-DSA-65 --fresh --fresh-key audit.key
+    pq-verify --emit-prompt ML-DSA-65 --fresh-key audit.key
         draws a 256-bit seed from the OS, derives every input from it, and
         writes the questions in NIST's own ACVP layout (same suites, groups
         and field names), so a harness built for ACVP answers them unchanged.
