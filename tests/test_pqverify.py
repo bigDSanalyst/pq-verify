@@ -7726,6 +7726,7 @@ def _run_action_raw(tmp_path, pqv=None, **inputs):
     out.write_text(""); summ.write_text("")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("IN_", "GITHUB_"))}
     env.update({"IN_AUDIT": "", "IN_LIBRARY": "", "IN_PARAM_SET": "", "IN_SYMBOL": "",
+                "IN_CONSTANT_TIME": "false",
                 "IN_ACVP": "true", "IN_SLHDSA": "false", "IN_HYBRID": "", "IN_FAIL": "true",
                 "IN_SARIF": "pq-verify.sarif", "IN_JSON": "pq-verify.json",
                 "IN_CATEGORY": ""})
@@ -7818,7 +7819,8 @@ def test_action_hybrid_verdict_comes_from_the_report(tmp_path, kem_vectors, fail
 
 # The run step's inputs, by the keyword _run_action takes for each.
 _ACTION_INPUT_KW = {"audit": "audit", "library": "library", "param-set": "param_set",
-                    "symbol": "symbol", "acvp": "acvp", "slhdsa": "slhdsa",
+                    "symbol": "symbol", "constant-time": "constant_time",
+                    "acvp": "acvp", "slhdsa": "slhdsa",
                     "hybrid-transcript": "hybrid", "fail-on-finding": "fail",
                     "sarif-file": "sarif", "json-file": "json", "category": "category"}
 _SET_VERIFIED = "\n::set-output name=verified::true\n"
@@ -7841,6 +7843,7 @@ _SET_VERIFIED = "\n::set-output name=verified::true\n"
     ("acvp", "true" + _SET_VERIFIED, {}),
     ("slhdsa", "siggen" + _SET_VERIFIED, {}),
     ("fail-on-finding", "true" + _SET_VERIFIED, {}),
+    ("constant-time", "true" + _SET_VERIFIED, {}),
     # Handed to the upload action, which may log it.
     ("category", "pq-verify" + _SET_VERIFIED, {}),
 ])

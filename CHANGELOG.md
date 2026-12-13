@@ -43,6 +43,23 @@ versioning](https://semver.org/spec/v2.0.0.html).
   scheme-conformance alerts will close and reopen as `PQV016`, while
   `PQV001` NTT, twiddle and CP alerts keep their fingerprints.
 
+### Added
+
+- **The Action runs pq-verify's constant-time check: `constant-time: true`.**
+  The command line has had `--constant-time` for `--audit-kem`, `--audit-dsa`,
+  `--audit-fndsa` and `--audit-mceliece`, but the Action had no input for it,
+  so a workflow that used the Action could not run the check. With
+  `audit: kem`, `dsa` or `fndsa`, `constant-time: true` adds `--constant-time`
+  to the audit, and the toolchain step installs valgrind and gdb with apt. The
+  step's exit status stays pq-verify's: a finding of the check fails it, and
+  so does a check that could not run (`PQV015`); either goes to code scanning
+  in the audit's SARIF. Any value but `true` or `false`, or `true` with another
+  audit or none, is refused with exit 2 before anything runs: the check would
+  have been left out of a run that could still publish `verified=true`.
+  Releases up to v2.23.0 do not have the input. The Action's self-test runs
+  it on mlkem-native's ML-KEM-768, which must verify with both constant-time
+  stages run and its SARIF in code scanning.
+
 ### Fixed
 
 - **The doctor could never let a NIST update be re-pinned.** Its `stable`

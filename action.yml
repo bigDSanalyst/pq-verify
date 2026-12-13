@@ -42,6 +42,21 @@ inputs:
       (e.g. PQCLEAN_MLKEM768_CLEAN_ntt). Find it with: nm -D <lib> | grep -i ntt
     required: false
     default: ''
+  constant-time:
+    description: >
+      With audit 'kem', 'dsa' or 'fndsa': 'true' adds pq-verify's
+      --constant-time check to the audit. It runs the library under Valgrind
+      memcheck with its secret inputs marked, and fails on any branch or
+      memory access that depends on them: Encaps and Decaps for 'kem', key
+      generation and signing for 'dsa' (judged against the library's own
+      declarations of what is public), signing for 'fndsa' (which needs the
+      library's debug information and source). CONSTANT-TIME.md has the
+      details. The Action installs valgrind and gdb with apt; a check that
+      could not run leaves the audit not verified (PQV015). 'false' (the default) adds
+      nothing. Any other value, or 'true' with another audit or none, is
+      refused (exit 2). Not a measurement of timing, power or EM.
+    required: false
+    default: 'false'
   acvp:
     description: >
       Run the NIST ACVP suites against pinned, offline vectors.
@@ -115,18 +130,42 @@ runs:
 
     - name: Toolchain preflight
       shell: bash
+      env:
+        IN_CONSTANT_TIME: ${{ inputs.constant-time }}
       run: |
-        # gcc/g++ build the field-native engines at runtime.
+        # gcc/g++ build the field-native engines at runtime. The constant-time
+        # check runs the library under valgrind, whose package has the headers
+        # its driver is built with, and ML-KEM's secret-division check (PQV013)
+        # reads registers through gdb.
+        PKGS=(gcc g++ binutils)
+        [ "$IN_CONSTANT_TIME" = "true" ] && PKGS+=(valgrind gdb)
         SUDO=""
         command -v sudo >/dev/null 2>&1 && SUDO="sudo"
         $SUDO apt-get update -qq || true
-        $SUDO apt-get install -y -qq gcc g++ binutils || true
+        $SUDO apt-get install -y -qq "${PKGS[@]}" || true
         # "could not run" is not "found a problem": a distinct exit code.
         if ! command -v gcc >/dev/null || ! command -v g++ >/dev/null; then
           echo "::error title=PQV000::No working gcc/g++. pq-verify cannot build its engines and will not report a result."
           exit 3
         fi
         gcc --version | head -1
+        # Without valgrind pq-verify says the check could not run (PQV015),
+        # and the audit does not verify; without gdb it lists ML-KEM's
+        # divisions instead of checking them, and its report says so.
+        # (bash runs this with -e and pipefail: a tool that is not there must
+        # not end the step, so each is looked for before it is run.)
+        if [ "$IN_CONSTANT_TIME" = "true" ]; then
+          if command -v valgrind >/dev/null; then
+            valgrind --version
+          else
+            echo "::warning title=PQV015::constant-time is set and valgrind could not be installed: the check cannot run, and the audit will not verify."
+          fi
+          if command -v gdb >/dev/null; then
+            gdb --version | sed -n 1p
+          else
+            echo "::warning title=pq-verify::constant-time is set and gdb could not be installed: an ML-KEM library's divisions will be listed, not checked."
+          fi
+        fi
 
     # Every input reaches the shell through the environment, never by
     # ${{ }} substitution into the script: a path or symbol containing shell
@@ -175,6 +214,7 @@ runs:
         IN_LIBRARY: ${{ inputs.library }}
         IN_PARAM_SET: ${{ inputs.param-set }}
         IN_SYMBOL: ${{ inputs.symbol }}
+        IN_CONSTANT_TIME: ${{ inputs.constant-time }}
         IN_ACVP: ${{ inputs.acvp }}
         IN_SLHDSA: ${{ inputs.slhdsa }}
         IN_HYBRID: ${{ inputs.hybrid-transcript }}
@@ -190,7 +230,8 @@ runs:
         # $GITHUB_OUTPUT. In the log the runner ends a line at CR as well as
         # LF. No path, symbol or setting needs either, so neither is accepted.
         for PAIR in audit:IN_AUDIT library:IN_LIBRARY param-set:IN_PARAM_SET \
-                    symbol:IN_SYMBOL acvp:IN_ACVP slhdsa:IN_SLHDSA \
+                    symbol:IN_SYMBOL constant-time:IN_CONSTANT_TIME \
+                    acvp:IN_ACVP slhdsa:IN_SLHDSA \
                     hybrid-transcript:IN_HYBRID fail-on-finding:IN_FAIL \
                     sarif-file:IN_SARIF json-file:IN_JSON category:IN_CATEGORY; do
           VAR=${PAIR#*:}
@@ -210,6 +251,22 @@ runs:
         # An input as a workflow command's data, shown as it was given: the
         # runner reads %25, %0D and %0A in data as %, CR and LF.
         as_data() { local s=${1//\%/%25}; s=${s//$'\r'/%0D}; printf '%s' "${s//$'\n'/%0A}"; }
+        # constant-time adds --constant-time to the kem, dsa or fndsa audit,
+        # the Action's audits pq-verify runs it with. Asked for with another
+        # audit or none, or as anything but true or false, it is refused
+        # before anything runs: the check would have been left out of a run
+        # that could still publish verified=true.
+        case "$IN_CONSTANT_TIME" in
+          true)
+            case "$IN_AUDIT" in
+              kem|dsa|fndsa) ;;
+              *) echo "::error::constant-time needs audit 'kem', 'dsa' or 'fndsa'"
+                 exit 2 ;;
+            esac ;;
+          false|'') ;;
+          *) echo "::error::constant-time must be 'true' or 'false', not '$(as_data "$IN_CONSTANT_TIME")'"
+             exit 2 ;;
+        esac
         STATUS=0
         GATE=()
         [ "$IN_FAIL" = "false" ] && GATE=(--no-fail)
@@ -280,8 +337,13 @@ runs:
                  ARGS=(--audit-fndsa "$IN_LIBRARY" "$IN_PARAM_SET") ;;
             *)   echo "::error::audit must be kem, dsa, slhdsa, hbs, fndsa or ntt, not '$(as_data "$MODE")'"; exit 2 ;;
           esac
+          CT=""
+          if [ "$IN_CONSTANT_TIME" = "true" ]; then
+            ARGS+=(--constant-time)
+            CT=" with --constant-time"
+          fi
           ARGS+=(--sarif "$IN_SARIF" --json "$IN_JSON" "${GATE[@]}")
-          echo "::group::Auditing $(as_data "$IN_LIBRARY") ($MODE)"
+          echo "::group::Auditing $(as_data "$IN_LIBRARY") ($MODE$CT)"
           for f in "$IN_JSON" "$IN_SARIF"; do [ -n "$f" ] && rm -f -- "$f"; done
           pq-verify "${ARGS[@]}"; RC=$?
           echo "::endgroup::"
@@ -290,7 +352,7 @@ runs:
           if [ -f "$IN_JSON" ]; then
             FINDINGS=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['summary'].get('findings', 0))" "$IN_JSON")
             LINE=$(python -c "import json,sys; d=json.load(open(sys.argv[1])); print(d.get('status') or ('VERIFIED' if d['summary'].get('verified') else 'FINDINGS PRESENT'))" "$IN_JSON")
-            summary "- **$MODE audit** of \`$IN_LIBRARY\`: $LINE, $FINDINGS finding(s)"
+            summary "- **$MODE audit$CT** of \`$IN_LIBRARY\`: $LINE, $FINDINGS finding(s)"
             python -c "
         import json, sys
         d = json.load(open(sys.argv[1]))
@@ -304,7 +366,7 @@ runs:
               echo "sarif_file=" >> "$GITHUB_OUTPUT"
             fi
           else
-            summary "- **$MODE audit** of \`$IN_LIBRARY\`: no report (exit $RC)"
+            summary "- **$MODE audit$CT** of \`$IN_LIBRARY\`: no report (exit $RC)"
             echo "sarif_file=" >> "$GITHUB_OUTPUT"
           fi
         else

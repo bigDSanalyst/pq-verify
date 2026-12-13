@@ -327,6 +327,7 @@ reference chain:
 | `library` | — | the compiled `.so` to audit. It runs inside the job, with the job's permissions and secrets |
 | `param-set` | — | with `kem`, `dsa`, `slhdsa` or `fndsa`: e.g. `ML-KEM-768`, `ML-DSA-65`, `SLH-DSA-SHA2-128f`, `FN-DSA-512` |
 | `symbol` | — | with `ntt`: the exported NTT symbol (`nm -D lib.so \| grep -i ntt`) |
+| `constant-time` | `false` | with `kem`, `dsa` or `fndsa`: `true` adds pq-verify's `--constant-time` check, which runs the library under Valgrind memcheck with its secret inputs marked ([CONSTANT-TIME.md](https://github.com/bigDSanalyst/pq-verify/blob/main/CONSTANT-TIME.md)). The Action installs valgrind and gdb with apt; a check that could not run leaves the audit not verified (`PQV015`). Any other value, or `true` with another audit or none, is refused with exit 2. Releases up to v2.23.0 do not have this input: pinned to one of them, the Action runs no constant-time check |
 | `acvp` | `true` | run ACVP suites; `live` fetches NIST's current vectors |
 | `slhdsa` | `false` | `siggen` adds SLH-DSA's 624 sigGen vectors to the ACVP suites (about 30 minutes) |
 | `hybrid-transcript` | — | transcript to check against RFC 10024 (see `--emit-hybrid-prompt`) |
@@ -359,7 +360,9 @@ So is every action in this repository's own workflows, and a zizmor job fails
 CI on any workflow finding. CI also runs the Action itself, as a workflow
 would, on GitHub's runner: the NIST suites and an audit of PQClean's NTT with
 its SARIF uploaded to code scanning, the Action again in the same job under a
-`category` of its own, whose SARIF must reach code scanning too, and a hybrid
+`category` of its own, whose SARIF must reach code scanning too, a KEM audit of
+mlkem-native with `constant-time`, which must run the check, verify, and reach
+code scanning under a third `category`, and a hybrid
 transcript written to set the `verified` output through the runner's workflow
 commands, which must set nothing, and a library path with a line break written
 to do the same, which the Action must refuse.
@@ -727,7 +730,8 @@ pip install "pq-verify[full]"   # kyber-py, dilithium-py, sympy, slh-dsa
 
 **For `--constant-time`:** Valgrind with its headers (`valgrind/memcheck.h`;
 `apt install valgrind`) and a C compiler, which builds the small driver that
-runs the library under memcheck. For FN-DSA, the library also needs its debug
+runs the library under memcheck. The Action installs valgrind and gdb itself
+when its `constant-time` input is `true`. For FN-DSA, the library also needs its debug
 information (`-g`), and its source where that information says. For ML-KEM's
 secret-division check (`PQV013`, x86-64), also gdb (`apt install gdb`); vgdb
 comes with Valgrind. Without gdb the divisions are listed, not checked, and
