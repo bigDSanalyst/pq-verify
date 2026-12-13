@@ -279,7 +279,7 @@ def _kem(detail, **extra):
 
 def test_kem_report_keys_each_failing_stage():
     doc = _kem({"keyGen": (15, 25), "encaps": (15, 25), "decaps": (10, 10)})
-    assert doc["finding_rules"] == ["PQV001", "PQV001"]
+    assert doc["finding_rules"] == ["PQV016", "PQV016"]
     assert doc["finding_keys"] == ["stage:keyGen", "stage:encaps"]
     assert len(set(_fps(_of(doc)))) == 2
 

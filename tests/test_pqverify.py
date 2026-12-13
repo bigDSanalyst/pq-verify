@@ -3688,7 +3688,7 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     by_rule = {}
     for res in run["results"]:
         by_rule.setdefault(res["ruleId"], []).append(res)
-    assert sorted(by_rule) == ["PQV001", "PQV014"]
+    assert sorted(by_rule) == ["PQV014", "PQV016"]
     # the leaks: error level, the message the finding's own text (raw), each its own
     # fingerprint, located at the library
     assert [r["message"]["text"] for r in by_rule["PQV014"]] == [
@@ -3701,7 +3701,7 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     assert {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
             for r in run["results"]} == {"lib.so"}
     # the input-check failure keeps its rule
-    (conf,) = by_rule["PQV001"]
+    (conf,) = by_rule["PQV016"]  # SchemeConformanceFailure
     assert conf["message"]["text"] == ("stage edgeEk: accepted 892 of 892 invalid "
                                        "encapsulation keys (Wycheproof/CCTV, FIPS 203 §7.2)"
                                        "  (parameter set: ML-KEM-768)")

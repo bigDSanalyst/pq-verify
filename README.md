@@ -435,6 +435,7 @@ new identity each run.
 | `PQV013` | An integer division took a secret operand at run time (`--audit-kem --constant-time`, x86-64, with gdb) |
 | `PQV014` | A branch or memory address depended on a secret under Valgrind memcheck (`--constant-time` with `--audit-kem`, `--audit-dsa`, `--audit-mceliece` or `--audit-fndsa`); ML-DSA's declassification policy findings are `PQV008` |
 | `PQV015` | A check the run was asked for did not run: the constant-time check of `--audit-kem`, `--audit-dsa`, `--audit-fndsa` or `--audit-mceliece`, when it could not run for the library; the finding says why (an error, not a finding about the library) |
+| `PQV016` | A library's output or verdict differs from its scheme's standard or the pinned vectors: the failing stages of `--audit-kem`, `--audit-slhdsa`, `--audit-fndsa`, `--audit-mceliece` and `--audit-hqc`, and every failing stage of a harness or contained audit but containment (`PQV011`), ML-DSA's included. `--audit-dsa` files ML-DSA's under `PQV008`, `--audit-hbs` under `PQV009` |
 | `PQV000` | The run could not verify this — not a pass and not a failure |
 
 `--fail-on-finding` exits non-zero, so it can gate a merge.

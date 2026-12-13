@@ -20,6 +20,28 @@ versioning](https://semver.org/spec/v2.0.0.html).
   commit, as `git log --format=%cs` prints it, where the GitHub API is
   unreachable. Given without the date, the commit names the file's
   provenance but does not date the change.
+- **Scheme conformance has a rule of its own: `PQV016`,
+  SchemeConformanceFailure, at error level.** A library whose output or
+  verdict differed from the pinned vectors or its standard was filed under
+  `PQV001`, NttMismatch, by six report builders, so a KEM that accepted an
+  invalid key read as an NTT defect. They file `PQV016` now:
+  - `--audit-kem`: NIST's stages, the Wycheproof/CCTV edge cases, the
+    accumulated vectors, the key checks and the bounds stage;
+  - `--audit-fndsa`, `--audit-mceliece` and `--audit-hqc`: their stages;
+  - `--audit-slhdsa`: its stages and its bounds stage;
+  - harness and contained audits: every stage but containment, which stays
+    `PQV011`.
+
+  The harness audit does not tell ML-DSA from other schemes, so an ML-DSA
+  harness's stages are `PQV016` too. Filing them under `PQV008`, as
+  `--audit-dsa` does, is deferred. `PQV001` is the NTT's own rule again: its
+  twiddles, its output and the CP round trips.
+
+  A clean run's SARIF declares no rules. It used to declare `PQV001`, which
+  nothing had filed. The fingerprint stays `pqVerifyFinding/v2`, and it
+  hashes the rule. So in code scanning, existing `PQV001`
+  scheme-conformance alerts will close and reopen as `PQV016`, while
+  `PQV001` NTT, twiddle and CP alerts keep their fingerprints.
 
 ### Fixed
 
