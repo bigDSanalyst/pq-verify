@@ -148,7 +148,7 @@ def test_verdict_files_a_report_whose_keys_do_not_match_its_findings():
     assert out["finding_keys"] == ["a key, no finding", "verdict:disagreement"]
     # a report that carries no keys at all is judged on its rules alone
     plain = V.finalize({"stages": {"a": {"passed": 0, "total": 1}},
-                        "findings": ["stage a: 0/1"], "finding_rules": ["PQV001"],
+                        "findings": ["stage a: 0/1"], "finding_rules": ["PQV016"],
                         "summary": {"checks_passed": 0, "checks_total": 1, "findings": 1}},
                        {"a": "fail"})
     assert plain["status"] == "FINDINGS PRESENT", plain["findings"]

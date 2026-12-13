@@ -7,12 +7,15 @@ audit): a KEM that accepts an invalid key read as an NTT defect. PQV001 is
 the NTT's own rule: its twiddles, its output and the CP round trips.
 
 (a) PQV016 is declared, at error level.
-(b) Every rule each of the six builders can emit comes from a failing stage
-    here, and the builders' source names no rule the cases below do not
-    cover. The harness audit's branches: cannot verify (PQV000), containment
-    (PQV011), any other stage (PQV016). It does not tell ML-DSA from other
-    schemes, so an ML-DSA harness's stages are PQV016 too; filing them under
-    PQV008, as --audit-dsa does, is deferred.
+(b) Each case below files one finding, of the rule and key it names, and
+    nothing else; the builders' source names no rule the cases do not cover.
+    Each finding comes from a stage that did not pass, but for two PQV000s
+    that no stage files: HQC's, when no decoder entry point could be bound,
+    and the harness audit's, when its run could not verify. The harness
+    audit's branches: cannot verify (PQV000), containment (PQV011), any other
+    stage (PQV016). It does not tell ML-DSA from other schemes, so an ML-DSA
+    harness's stages are PQV016 too; filing them under PQV008, as
+    --audit-dsa does, is deferred.
 (c) A clean audit's SARIF has no results and declares no rules: no result
     without a ruleId, and no rule that nothing filed.
 """
@@ -22,9 +25,9 @@ from pathlib import Path
 
 import pytest
 
-from pq_verify.report import (RULES, to_json_fndsa_audit, to_json_harness_audit,
-                              to_json_hqc_audit, to_json_kem, to_json_mceliece_audit,
-                              to_json_slhdsa_audit, to_sarif)
+from pq_verify.report import (RULES, finding_triples, to_json_fndsa_audit,
+                              to_json_harness_audit, to_json_hqc_audit, to_json_kem,
+                              to_json_mceliece_audit, to_json_slhdsa_audit, to_sarif)
 from pq_verify.verdict import CANNOT_CHECK, FAIL, NOT_RUN, PASS
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,7 +36,11 @@ BUILDERS = ("to_json_kem", "to_json_fndsa_audit", "to_json_slhdsa_audit",
 
 
 def _pairs(doc):
-    return list(zip(doc["finding_rules"], doc["finding_keys"]))
+    """The report's (rule, key) pairs, one per finding: finding_triples raises
+    on a finding that lacks its rule or its key."""
+    _, rules, keys = finding_triples(doc["findings"], doc["finding_rules"],
+                                     doc["finding_keys"])
+    return list(zip(rules, keys))
 
 
 def _totals(detail):
@@ -81,7 +88,7 @@ def harness(detail, param_set="ML-KEM-768", status="FINDINGS PRESENT", **extra):
                                       parameter_set=param_set, detail=detail, **extra))
 
 
-# (builder, case, the report, the (rule, key) its failing stage must file)
+# (builder, case, the report, the one (rule, key) it must file)
 CASES = [
     # ML-KEM: every stage that compares the library with NIST, Wycheproof or
     # CCTV, and the bounds stage, is PQV016.
@@ -192,10 +199,8 @@ def test_a_pqv016_is_declared_at_error_level():
 
 @pytest.mark.parametrize("builder, case, make, expected", CASES,
                          ids=[f"{b}: {c}" for b, c, _, _ in CASES])
-def test_b_a_failing_stage_files_its_rule(builder, case, make, expected):
-    doc = make()
-    assert expected in _pairs(doc), _pairs(doc)
-    assert "PQV001" not in doc["finding_rules"], _pairs(doc)
+def test_b_each_case_files_exactly_its_rule(builder, case, make, expected):
+    assert _pairs(make()) == [expected]
 
 
 def test_b_the_cases_cover_every_rule_each_builder_names():
