@@ -7935,13 +7935,21 @@ def test_action_passes_no_category_unless_it_is_given_one():
     plain = steps["Upload SARIF to code scanning"]
     named = steps["Upload SARIF to code scanning, under its category"]
     warn = steps["Say so when the SARIF did not reach code scanning"]
-    pin = ("uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea"
-           " # v4.39.4")
+    # The upload action is pinned to a commit, with the version that commit
+    # is in a comment, and both steps use the same one. Dependabot moves the
+    # pin (.github/dependabot.yml), so this checks its form, not which commit:
+    # naming one commit here failed every Dependabot update of the action.
+    pin = re.compile(r"\n      uses: github/codeql-action/upload-sarif@([0-9a-f]{40})"
+                     r" # v\d+\.\d+\.\d+\n")
+    pinned = []
     for block in (plain, named):
-        assert pin in block and "continue-on-error: true" in block, block
+        m = pin.search(block)
+        assert m and "continue-on-error: true" in block, block
+        pinned.append(m.group(1))
         assert "sarif_file: ${{ inputs.sarif-file }}" in block, block
         assert ("steps.run.outputs.sarif_file != '' && hashFiles(inputs.sarif-file) != ''"
                 in block), block
+    assert pinned[0] == pinned[1], pinned
     # with no category input, the upload as it was, passing none; with one,
     # passed on
     assert re.search(r"\n      id: upload\n", plain) and "inputs.category == ''" in plain
