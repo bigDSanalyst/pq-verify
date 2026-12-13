@@ -46,6 +46,17 @@ versioning](https://semver.org/spec/v2.0.0.html).
   without `=`) or went into `MANIFEST.json` as given, though a `nist_commit`
   there must be 7 to 40 hex digits. It is now refused, with exit status 2,
   before anything runs.
+- **Two places named `--fresh`, which pq-verify does not have.** A prompt of
+  NIST's published questions (`--emit-prompt` without `--fresh-key`) said in
+  its `scope` "Use --fresh for an audit", and `pq_verify/fresh.py`'s
+  docstring showed `--emit-prompt ML-DSA-65 --fresh --fresh-key audit.key`.
+  Both now name `--fresh-key`, the option that makes a fresh prompt.
+  `tests/test_agent_docs.py` catches the next one: it fails on a string in
+  the package that names a flag sharing its first word with a real option
+  without being one, and on a flag of a `pq-verify` command in the docs that
+  is not an option. It also holds the new AGENTS.md, for agents using and
+  developing pq-verify, to 100 lines and to rules that exist; CLAUDE.md
+  imports it.
 
 ## [2.23.0] — 2026-12-11
 

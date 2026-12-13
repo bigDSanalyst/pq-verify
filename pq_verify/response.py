@@ -398,8 +398,8 @@ def build_prompt(param_set, prompt_dir=None, vector_dir=None, live=False,
                    if fresh is not None else
                    "These are NIST's published ACVP questions; their answers "
                    "are public, so a matching response shows the answers were "
-                   "obtained, not that they were computed. Use --fresh for an "
-                   "audit. ")
+                   "obtained, not that they were computed. Use --fresh-key FILE "
+                   "for an audit. ")
                   + "Either way the result is not bound to any binary: "
                     "pq-verify did not load the code that produced the answers."),
         "howToRespond": _HOW_TO_RESPOND,
