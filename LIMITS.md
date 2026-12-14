@@ -413,6 +413,12 @@ pq-verify's reference and the source it is pinned to would not show.
   fuzzing or a review of the rest of the implementation: a passing NTT audit
   says the transform is correct, not that the library is free of defects
   elsewhere.
+- **Secrets left in memory.** pq-verify does not check whether a library
+  wipes its secrets after use. A secret key, seed or secret intermediate left
+  on the stack, in freed memory, or in a workspace kept for the key's
+  lifetime is not detected: a library that keeps a copy of the message
+  Decaps decrypts is still VERIFIED. FIPS 140-3's zeroisation requirements
+  belong to module validation, which pq-verify does not do.
 - **The self-suite.** Of its 160 checks, 54 verify post-quantum cryptography
   directly. The rest check the harness, or are classical and research
   engines, and are never counted as post-quantum evidence

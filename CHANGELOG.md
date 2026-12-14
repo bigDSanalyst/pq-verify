@@ -42,6 +42,12 @@ versioning](https://semver.org/spec/v2.0.0.html).
   hashes the rule. So in code scanning, existing `PQV001`
   scheme-conformance alerts will close and reopen as `PQV016`, while
   `PQV001` NTT, twiddle and CP alerts keep their fingerprints.
+- **LIMITS.md says pq-verify does not check whether a library wipes its
+  secrets after use.** A secret key, seed or secret intermediate left in
+  memory is not detected, and FIPS 140-3's zeroisation requirements belong to
+  module validation. `tests/test_limits_secrets.py` holds the line to the
+  code: a test build of the reference ML-KEM that keeps a copy of the message
+  Decaps decrypts is still VERIFIED by `--audit-kem`.
 
 ### Added
 
