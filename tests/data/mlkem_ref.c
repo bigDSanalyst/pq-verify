@@ -19,6 +19,10 @@
  *                      (x86-64 only)
  *   -DPQV_HOOK=fn      key generation first calls fn(coins), which the test
  *                      defines in another file: a planted behaviour
+ *   -DMUT_KEEP_SECRET  decaps copies the message it decrypts, the secret its
+ *                      shared key comes from, into the global pqvref_kept and
+ *                      leaves it there: a secret left in memory, which
+ *                      LIMITS.md says no audit detects
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -445,6 +449,10 @@ int NAME(enc_derand)(uint8_t *ct, uint8_t *ss, const uint8_t *ek, const uint8_t 
     return 0;
 }
 
+#ifdef MUT_KEEP_SECRET
+uint8_t pqvref_kept[32];        /* exported, so the copy cannot be optimised away */
+#endif
+
 int NAME(dec)(uint8_t *ss, const uint8_t *ct, const uint8_t *dk)                 /* Alg. 18 */
 {
     static uint8_t again[CT_BYTES];
@@ -460,6 +468,9 @@ int NAME(dec)(uint8_t *ss, const uint8_t *ct, const uint8_t *dk)                
     if (memcmp(test, h, 32)) return -1;
 #endif
     pke_decrypt(m, dk, ct);
+#ifdef MUT_KEEP_SECRET
+    memcpy(pqvref_kept, m, 32);
+#endif
     G2(m, 32, h, 32, kr);
     pke_encrypt(again, ek, m, kr + 32);
     memcpy(ss, kr, 32);
