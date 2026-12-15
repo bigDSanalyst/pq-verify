@@ -281,7 +281,7 @@
   },
   "ML-DSA-keyGen-FIPS204/expectedResults.json": {
     "bytes": 873632,
-    "sha256": "361f47ca19d592adcc66ff2cb591686ad785fea157b295648738bed6921a68df",
+    "sha256": "2de20e48f07d0e3895b84197917f564504670f17c368a36eae1eed4bc20dbf85",
     "structure": [
       {
         "fields": [
@@ -321,7 +321,7 @@
   },
   "ML-DSA-keyGen-FIPS204/prompt.json": {
     "bytes": 10062,
-    "sha256": "43e81ad820e495dbcad086fe27c1008393a8c32100bbbff77c558c3f06dcefef",
+    "sha256": "e452891e6849605ece0dedaf0d4cd216cda283abd950d7503921e7b46a3f7953",
     "structure": [
       {
         "fields": [
@@ -358,7 +358,7 @@
   },
   "ML-DSA-sigGen-FIPS204/expectedResults.json": {
     "bytes": 2511972,
-    "sha256": "228d011bbe274aeb93e22eea1e0d57b78f43795cf6a64fb5ef1e626485a0bedb",
+    "sha256": "17bf0355c6e30c58bf2947d01c1018c0290cb675faf1801a480ab2887e435261",
     "structure": [
       {
         "fields": [
@@ -604,8 +604,8 @@
     "total_tests": 360
   },
   "ML-DSA-sigGen-FIPS204/prompt.json": {
-    "bytes": 5044293,
-    "sha256": "447749d72817b211160d243311ce32302f3023e59c355b0f70be2bd3e9e7830d",
+    "bytes": 5032196,
+    "sha256": "ac916a58f4db15d30684686deaec4426b8d713932f0389ff2728e93abd7f62d6",
     "structure": [
       {
         "fields": [
@@ -930,7 +930,7 @@
   },
   "ML-DSA-sigVer-FIPS204/expectedResults.json": {
     "bytes": 13956,
-    "sha256": "e1d84ef1b2f35196278ab0b0ed6a46ec62cc03d2dfa92c564199e1999bfb8ea6",
+    "sha256": "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013",
     "structure": [
       {
         "fields": [
@@ -1056,8 +1056,8 @@
     "total_tests": 180
   },
   "ML-DSA-sigVer-FIPS204/prompt.json": {
-    "bytes": 3125947,
-    "sha256": "e2cba4589389756fa0bea1a7e6837138bf0a81f9d14234c9ee8f6d33caa1654e",
+    "bytes": 3233913,
+    "sha256": "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb",
     "structure": [
       {
         "fields": [
@@ -1229,7 +1229,7 @@
   },
   "ML-KEM-encapDecap-FIPS203/expectedResults.json": {
     "bytes": 190940,
-    "sha256": "9089ec6ff2424da9f2782b89b2f831a329a3e28d6e5e24b802b78ff36ac61cdf",
+    "sha256": "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122",
     "structure": [
       {
         "fields": [
@@ -1358,8 +1358,8 @@
     "total_tests": 165
   },
   "ML-KEM-encapDecap-FIPS203/internalProjection.json": {
-    "bytes": 1465634,
-    "sha256": "a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f",
+    "bytes": 1466549,
+    "sha256": "42d4cf0816c9998fd43259ffd28773944be096a94dff2140346fa3f6de75f055",
     "structure": [
       {
         "fields": [
@@ -1414,7 +1414,8 @@
           "ek",
           "k",
           "reason",
-          "tcId"
+          "tcId",
+          "testPassed"
         ],
         "function": "decapsulation",
         "keyFormat": null,
@@ -1429,7 +1430,8 @@
           "ek",
           "k",
           "reason",
-          "tcId"
+          "tcId",
+          "testPassed"
         ],
         "function": "decapsulation",
         "keyFormat": null,
@@ -1444,7 +1446,8 @@
           "ek",
           "k",
           "reason",
-          "tcId"
+          "tcId",
+          "testPassed"
         ],
         "function": "decapsulation",
         "keyFormat": null,
@@ -1540,7 +1543,7 @@
   },
   "ML-KEM-encapDecap-FIPS203/prompt.json": {
     "bytes": 624189,
-    "sha256": "998e22dfb12efb14ce9fdff911ca634b13612819a1806f25da69adba7e16db91",
+    "sha256": "ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d",
     "structure": [
       {
         "fields": [
@@ -1673,7 +1676,7 @@
   },
   "ML-KEM-keyGen-FIPS203/expectedResults.json": {
     "bytes": 544032,
-    "sha256": "a253d0ad91c95ebea5b409673defef0aa49d65d4ed72286399e2e798ddf073a4",
+    "sha256": "f88e02c023e01202529f4701fcfd81426ba6a074c0d2a64df044fbadf01e170f",
     "structure": [
       {
         "fields": [
@@ -1713,7 +1716,7 @@
   },
   "ML-KEM-keyGen-FIPS203/internalProjection.json": {
     "bytes": 558841,
-    "sha256": "d7a62a2c3476957f56dd8d24f9004ea6776ccfe995ffe71a65bb9506dc9c7b1b",
+    "sha256": "1708c2d54d17a53577cd56694c002ef7a6687baaf05d567a077fee770a56d713",
     "structure": [
       {
         "fields": [
@@ -1762,7 +1765,7 @@
   },
   "ML-KEM-keyGen-FIPS203/prompt.json": {
     "bytes": 16066,
-    "sha256": "3f9ce34f6c836c77958bad2729e837c3b213f44ac36c3065976e7acca6389523",
+    "sha256": "41fba17a98bd1f1964b0aadc5ea0c719a25c2a147a953a8671e55a5008363fec",
     "structure": [
       {
         "fields": [
@@ -1802,7 +1805,7 @@
   },
   "SLH-DSA-keyGen-FIPS205/expectedResults.json": {
     "bytes": 45192,
-    "sha256": "f35f74b6676d6b369c87e88c36698f28c14d5929d31e507d910288c69258afee",
+    "sha256": "d3f5ba0b5e729b1dfe7907ef8fd600b6318e98c2879baec73dbad8c1e55ad092",
     "structure": [
       {
         "fields": [
@@ -1941,7 +1944,7 @@
   },
   "SLH-DSA-keyGen-FIPS205/prompt.json": {
     "bytes": 32454,
-    "sha256": "bce170976f257ee3dfc8c54ea46722ccb553539847daa6d8048f0216cc28b51c",
+    "sha256": "20a6614abc77fb6e9a6046727e07eddcd1d49bfad6d9b2cd6b8f01b5e05c2dc6",
     "structure": [
       {
         "fields": [
@@ -2092,7 +2095,7 @@
   },
   "SLH-DSA-sigGen-FIPS205/expectedResults.json": {
     "bytes": 32595492,
-    "sha256": "71e8e0f7e4b0cfd1747314299204d9d4d50968d200a4ae873921eaa7aabeaad1",
+    "sha256": "4e0954ddcb751fd081ac46dcf96333cffb628ac6d1fcf1302804cd685b5cdeaf",
     "structure": [
       {
         "fields": [
@@ -2818,8 +2821,8 @@
     "total_tests": 624
   },
   "SLH-DSA-sigGen-FIPS205/prompt.json": {
-    "bytes": 5512830,
-    "sha256": "afa673eacdf0aec53512a159159b7632684adfcd0d88f8640a7f6f5796aacdc8",
+    "bytes": 5570836,
+    "sha256": "b261941fdb250fa3f8613a1109b344d40fc96907afc327b0517780b387d4ed8a",
     "structure": [
       {
         "fields": [
@@ -3798,7 +3801,7 @@
   },
   "SLH-DSA-sigVer-FIPS205/expectedResults.json": {
     "bytes": 39216,
-    "sha256": "259f5e2a0665de0adc0fefa45b5db3a2a6ed13c3c44d14bdaf64a80aee12c687",
+    "sha256": "f7a5744806df55bd603fbefc637f438756246f963cd5160c5596ec3c7919d3fe",
     "structure": [
       {
         "fields": [
@@ -4164,8 +4167,8 @@
     "total_tests": 504
   },
   "SLH-DSA-sigVer-FIPS205/prompt.json": {
-    "bytes": 30513796,
-    "sha256": "4e7beb1233e47baa0acdd36417c66c45811aa40a4e32ffdb1a35d93b13b289fb",
+    "bytes": 30579590,
+    "sha256": "42c00dcb860901b310ab6b3b3e25c6cb18d473306cb6a173a8675e93c88245ad",
     "structure": [
       {
         "fields": [

@@ -288,7 +288,7 @@ def test_invalid_key_vectors_exercise_more_than_length():
     """Every bundled key-check vector must have the parameter set's exact key
     length, so a checker that tests only length cannot pass them.
 
-    The previously pinned NIST revision (c924096) shipped every invalid
+    An earlier pinned NIST revision (c924096) shipped every invalid
     encapsulation key 416 bytes over length (NIST fixed it in ad33b3d). A
     length-only checker scored 30/30 on it, and a fixed-size C API reading
     only the first 1184 bytes saw a valid key. Against these vectors the same
@@ -316,7 +316,7 @@ def test_reports_name_the_pinned_vector_revision():
     import os
     pinned = os.path.join(_pkg_dir(), "vectors")
     label = _vector_label(pinned, "ML-KEM-encapDecap-FIPS203")
-    assert label == "pinned (NIST ACVP-Server ad33b3d)"
+    assert label == "pinned (NIST ACVP-Server c719d09)"
     assert _vector_label(None).startswith("LIVE")
     assert _vector_label("/elsewhere") == "local: /elsewhere"
 
@@ -4205,9 +4205,12 @@ def test_params_reads_k_as_n_equals_256k():
     assert by_k is not None and by_k == by_n
 
 
+# NIST's c719d09 holds every pinned ML-KEM, ML-DSA and SLH-DSA file and
+# 2972def the LMS files, so each side must cite its own commit, not the other's.
 @pytest.mark.parametrize("param_set, cited, not_cited", [
-    ("ML-KEM-768", {"15c0f3d", "ad33b3d"}, {"2972def", "a7f283c", "112690e"}),
-    ("ML-DSA-65", {"2972def", "a7f283c"}, {"15c0f3d", "ad33b3d", "112690e"}),
+    ("ML-KEM-768", {"c719d09"}, {"2972def"}),
+    ("ML-DSA-65", {"c719d09"}, {"2972def"}),
+    ("LMS_SHA256_M24_H5/LMOTS_SHA256_N24_W1", {"2972def"}, {"c719d09"}),
 ])
 def test_prompt_cites_only_its_own_vector_revisions(param_set, cited, not_cited):
     from pq_verify.response import build_prompt
@@ -5940,7 +5943,7 @@ def test_slhdsa_sigver_matches_every_nist_verdict():
     r = _slh_sigver()
     assert (r["passed"], r["total"]) == (504, 504), r["failures"][:5]
     assert r["modes"] == ["sigVer"]
-    assert "112690e" in r["vectors"]
+    assert "c719d09" in r["vectors"]
     # every interface and both hash families are in the denominator
     labels = set(r["detail"])
     for iface in ("internal", "pure", "preHash"):
@@ -6098,7 +6101,7 @@ def test_slhdsa_signature_archive_is_nist_verbatim():
     for k, text in arc.items():
         assert isinstance(text, str)
         assert hashlib.sha256(text.encode()).hexdigest() == manifest[k]["sha256"], k
-        assert manifest[k]["nist_commit"] == "112690e"
+        assert manifest[k]["nist_commit"] == "c719d09"
 
 
 def test_doctor_blocks_an_altered_verbatim_vector_file(tmp_path):
@@ -9639,10 +9642,13 @@ def test_slhdsa_audit_through_liboqs_public_api(tmp_path):
     # refusal tests' own signatures: both fail, and only those.
     ("-DPQVTEST_PLAIN_CTX", {"sigGenPure", "contextLength"}, 4),
     ("-DPQVTEST_SHORT_ADDRND", {"sigGenPure"}, 12),
-    # Signing and verifying alike with the wrong hash: NIST's signing vectors
-    # catch it (its verification vectors hold no valid SHA2-384 case here).
-    ("-DPQVTEST_WRONG_HASH", {"sigGenPreHash"}, 2),
-    ("-DPQVTEST_VERIFY_WRONG_HASH", {"preHashVerify"}, 1),
+    # Signing and verifying alike with the wrong hash: NIST's two SHA2-384
+    # signing cases catch it, and so does its one valid SHA2-384 verification
+    # case for this set (c719d09; the vectors pinned before held none).
+    ("-DPQVTEST_WRONG_HASH", {"sigGenPreHash", "sigVerPreHash"}, 3),
+    # Verifying alone with the wrong hash: the audit's own pre-hash round trip
+    # catches it, and so does that valid verification case.
+    ("-DPQVTEST_VERIFY_WRONG_HASH", {"preHashVerify", "sigVerPreHash"}, 2),
     ("-DPQVTEST_NO_KEYPAIR_RNG", {"keyGenRBG"}, 22),
     ("-DPQVTEST_BAD_SIGLEN", {"sizes"}, 1),
     ("-DPQVTEST_VERIFY_DROP_CTX", {"sigVerPure", "contextLength"}, None),

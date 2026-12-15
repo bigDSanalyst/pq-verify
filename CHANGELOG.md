@@ -20,6 +20,47 @@ versioning](https://semver.org/spec/v2.0.0.html).
   commit, as `git log --format=%cs` prints it, where the GitHub API is
   unreachable. Given without the date, the commit names the file's
   provenance but does not date the change.
+- **Pinned NIST vectors re-cut to NIST's release v1.1.0.44 (`c719d09`,
+  2026-12-01).** NIST regenerated its ML-KEM, ML-DSA and SLH-DSA sample
+  files: every test's inputs are new, and its expected results with them,
+  while the test groups, test IDs, counts and the number of valid and
+  invalid cases are unchanged. Its commit gives no reason. The LMS files did
+  not change.
+
+  | Files | Was | Now |
+  |---|---|---|
+  | `ML-KEM-keyGen-FIPS203` (3) | `15c0f3d` | `c719d09` |
+  | `ML-KEM-encapDecap-FIPS203` (3) | `ad33b3d` | `c719d09` |
+  | `ML-DSA-keyGen-FIPS204`, `ML-DSA-sigGen-FIPS204` (2 each) | `2972def` | `c719d09` |
+  | `ML-DSA-sigVer-FIPS204` (2) | `a7f283c` | `c719d09` |
+  | `SLH-DSA-keyGen`, `-sigGen`, `-sigVer-FIPS205` (2 each) | `112690e` | `c719d09` |
+
+  ML-KEM's decapsulation tests in `internalProjection.json` gained a
+  `testPassed` field; pq-verify checks decapsulation by its shared secret and
+  does not read it. `tools/doctor.py --candidate --apply` re-pinned the 18
+  files with nothing blocked: every suite passed the candidate in full, the
+  SLH-DSA sigGen re-check included, and the watcher's record
+  (`tools/vector_state`) moved with them. The GitHub API was not reachable,
+  so each file's commit and date came from NIST's git history through
+  `--commit`. Counts are unchanged: ML-KEM 240/240, ML-DSA 615/615, SLH-DSA
+  1248/1248 (keyGen, sigGen and sigVer), LMS 87/87, offline.
+
+  Which stages catch a fault can move with the vectors. A library that
+  verifies SHA2-384 pre-hash signatures as SHA2-256 now also fails NIST's
+  SLH-DSA-SHA2-128f verification stage (`sigVerPreHash`): the new file holds
+  a valid SHA2-384 case for that set, where the old one held none. The audit
+  caught it before as well, through its own pre-hash round trip. The other
+  way, slhdsa-c's vendor mutant "HashSLH-DSA writes SHA-384's OID for
+  SHA-256" no longer fails that stage: the new file's one SHA2-256 case for
+  SLH-DSA-SHA2-128f is an invalid signature, which the mutant rejects too.
+  NIST's signing vectors still catch it (`sigGenPreHash`, 22/24), so the
+  audit still fails it; `tools/vendor_audits.json` now records that stage
+  alone.
+
+  **ML-KEM, ML-DSA and SLH-DSA prompt IDs change** (LMS's do not). A prompt
+  from `--emit-prompt` under 2.23.0 for those sets was generated from the
+  old questions. Re-issue it before verifying a response; 2.23.0 still
+  reproduces the old results.
 - **Scheme conformance has a rule of its own: `PQV016`,
   SchemeConformanceFailure, at error level.** A library whose output or
   verdict differed from the pinned vectors or its standard was filed under

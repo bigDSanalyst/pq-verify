@@ -21,14 +21,14 @@ MANIFEST.json records each file's `nist_commit`; reports print it as
 
 | Directory | NIST commit | Date |
 |---|---|---|
-| ML-KEM-keyGen-FIPS203 | `15c0f3d` | 2026-04-16 |
-| ML-KEM-encapDecap-FIPS203 | `ad33b3d` | 2026-07-28 |
-| ML-DSA-keyGen-FIPS204 | `2972def` | 2026-07-20 |
-| ML-DSA-sigGen-FIPS204 | `2972def` | 2026-07-20 |
-| ML-DSA-sigVer-FIPS204 | `a7f283c` | 2026-07-31 |
-| SLH-DSA-keyGen-FIPS205 | `112690e` | 2025-06-12 |
-| SLH-DSA-sigGen-FIPS205 | `112690e` | 2025-06-12 |
-| SLH-DSA-sigVer-FIPS205 | `112690e` | 2025-06-12 |
+| ML-KEM-keyGen-FIPS203 | `c719d09` | 2026-12-01 |
+| ML-KEM-encapDecap-FIPS203 | `c719d09` | 2026-12-01 |
+| ML-DSA-keyGen-FIPS204 | `c719d09` | 2026-12-01 |
+| ML-DSA-sigGen-FIPS204 | `c719d09` | 2026-12-01 |
+| ML-DSA-sigVer-FIPS204 | `c719d09` | 2026-12-01 |
+| SLH-DSA-keyGen-FIPS205 | `c719d09` | 2026-12-01 |
+| SLH-DSA-sigGen-FIPS205 | `c719d09` | 2026-12-01 |
+| SLH-DSA-sigVer-FIPS205 | `c719d09` | 2026-12-01 |
 | LMS-keyGen-1.0, LMS-sigGen-1.0, LMS-sigGen-SP800-208, LMS-sigVer-1.0, LMS-sigVer-SP800-208 | `2972def` | 2026-07-20 |
 
 The SLH-DSA sigGen and sigVer files (`prompt.json`, `expectedResults.json`;
@@ -38,6 +38,20 @@ signature suite runs. Its entries are NIST's file text verbatim, so the
 sha256 of each equals `MANIFEST.json`'s and the sha256 of the file at that
 NIST commit; `tools/doctor.py` checks this offline. The other files are
 stored as parsed JSON in `acvp_vectors.json.gz`.
+
+Superseded pins (pq-verify ≤ 2.23.0), replaced by NIST's release
+v1.1.0.44 (`c719d09`):
+
+- ML-KEM-keyGen-FIPS203 `15c0f3d`, ML-KEM-encapDecap-FIPS203 `ad33b3d`,
+  ML-DSA-keyGen-FIPS204 and ML-DSA-sigGen-FIPS204 `2972def`,
+  ML-DSA-sigVer-FIPS204 `a7f283c`, and SLH-DSA-keyGen, -sigGen and
+  -sigVer-FIPS205 `112690e`. NIST regenerated these files: every test's
+  inputs are new, and its expected results with them, while the test groups,
+  test IDs, test counts and the number of valid and invalid cases are
+  unchanged. ML-KEM's decapsulation tests in `internalProjection.json`
+  gained a `testPassed` field, true for each valid ciphertext and false for
+  each modified one; pq-verify checks decapsulation by its shared secret and
+  does not read it. NIST's commit, "RELEASE/v1.1.0.44", gives no reason.
 
 Superseded pins (pq-verify ≤ 2.8.0):
 
