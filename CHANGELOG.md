@@ -55,7 +55,13 @@ versioning](https://semver.org/spec/v2.0.0.html).
   SLH-DSA-SHA2-128f is an invalid signature, which the mutant rejects too.
   NIST's signing vectors still catch it (`sigGenPreHash`, 22/24), so the
   audit still fails it; `tools/vendor_audits.json` now records that stage
-  alone.
+  alone. The Crucible harness record for CIRCL moves too: its harness signs
+  M with an empty context, so only NIST's pure, empty-context ML-DSA cases
+  can be put to it, and the new files hold a different number of them.
+  ML-DSA-44 now has 2 signing and 2 verification cases (3 and 1 before),
+  and ML-DSA-87 2 signing cases (3 before: 335/335, 220 not applicable).
+  CIRCL stays VERIFIED; `tools/harness_audits.json` and AUDITS.md record the
+  new counts.
 
   **ML-KEM, ML-DSA and SLH-DSA prompt IDs change** (LMS's do not). A prompt
   from `--emit-prompt` under 2.23.0 for those sets was generated from the

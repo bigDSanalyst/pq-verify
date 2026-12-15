@@ -1579,7 +1579,7 @@ against the jar pinned by sha256:
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-KEM-1024 | **VERIFIED** | 1,766/1,766 | 0 |
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-44 | **VERIFIED** | 274/274 | 210 |
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-65 | **VERIFIED** | 313/313 | 220 |
-| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-87 | **VERIFIED** | 336/336 | 219 |
+| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-87 | **VERIFIED** | 335/335 | 220 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-512 | **VERIFIED** | 1,489/1,489 | 0 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-768 | **VERIFIED** | 1,500/1,500 | 0 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-1024 | **VERIFIED** | 1,766/1,766 | 0 |

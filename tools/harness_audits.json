@@ -251,12 +251,12 @@
               25
             ],
             "sigGenPure": [
-              3,
-              3
+              2,
+              2
             ],
             "sigVerPure": [
-              1,
-              1
+              2,
+              2
             ],
             "edge:sigVerify": [
               166,
@@ -319,8 +319,8 @@
               25
             ],
             "sigGenPure": [
-              3,
-              3
+              2,
+              2
             ],
             "sigVerPure": [
               1,
@@ -343,7 +343,7 @@
               1
             ]
           },
-          "not_applicable": 219
+          "not_applicable": 220
         }
       }
     },
