@@ -70,6 +70,11 @@
     }
   },
   "ML-DSA-keyGen-FIPS204/expectedResults.json": {
+    "2de20e48f07d0e3895b84197917f564504670f17c368a36eae1eed4bc20dbf85": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "361f47ca19d592adcc66ff2cb591686ad785fea157b295648738bed6921a68df": {
       "count": 8,
       "first_seen": "2026-08-03",
@@ -81,9 +86,19 @@
       "count": 8,
       "first_seen": "2026-08-03",
       "last_seen": "2026-08-07"
+    },
+    "e452891e6849605ece0dedaf0d4cd216cda283abd950d7503921e7b46a3f7953": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "ML-DSA-sigGen-FIPS204/expectedResults.json": {
+    "17bf0355c6e30c58bf2947d01c1018c0290cb675faf1801a480ab2887e435261": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "228d011bbe274aeb93e22eea1e0d57b78f43795cf6a64fb5ef1e626485a0bedb": {
       "count": 8,
       "first_seen": "2026-08-03",
@@ -95,9 +110,19 @@
       "count": 8,
       "first_seen": "2026-08-03",
       "last_seen": "2026-08-07"
+    },
+    "ac916a58f4db15d30684686deaec4426b8d713932f0389ff2728e93abd7f62d6": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "ML-DSA-sigVer-FIPS204/expectedResults.json": {
+    "09404115e6ae01df4d7da39d26923f5e7d0f4f4aa8337968e06151ec322e4013": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "e1d84ef1b2f35196278ab0b0ed6a46ec62cc03d2dfa92c564199e1999bfb8ea6": {
       "count": 8,
       "first_seen": "2026-08-03",
@@ -105,6 +130,11 @@
     }
   },
   "ML-DSA-sigVer-FIPS204/prompt.json": {
+    "c079f98addbde09bb8a577fa37683fa592a32e82ea116f1de21c91eda8c8c9bb": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "e2cba4589389756fa0bea1a7e6837138bf0a81f9d14234c9ee8f6d33caa1654e": {
       "count": 8,
       "first_seen": "2026-08-03",
@@ -112,6 +142,11 @@
     }
   },
   "ML-KEM-encapDecap-FIPS203/expectedResults.json": {
+    "47709884b4d8b462f5fa7de8b5f88a06b9a774e223c55f32c004351c65fcf122": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "9089ec6ff2424da9f2782b89b2f831a329a3e28d6e5e24b802b78ff36ac61cdf": {
       "count": 8,
       "first_seen": "2026-08-03",
@@ -119,6 +154,11 @@
     }
   },
   "ML-KEM-encapDecap-FIPS203/internalProjection.json": {
+    "42d4cf0816c9998fd43259ffd28773944be096a94dff2140346fa3f6de75f055": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "a556952ce869bb89c3a3196a701dad89647c193a34c86eafb61a9d710d5b810f": {
       "count": 2,
       "first_seen": "2026-08-07",
@@ -130,6 +170,11 @@
       "count": 9,
       "first_seen": "2026-06-14",
       "last_seen": "2026-08-07"
+    },
+    "ace9bd00814c71c9b1043438533c28c81f57b880d795ff1ab0d0b5a5edc2f29d": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "ML-KEM-keyGen-FIPS203/expectedResults.json": {
@@ -137,9 +182,19 @@
       "count": 8,
       "first_seen": "2026-08-03",
       "last_seen": "2026-08-07"
+    },
+    "f88e02c023e01202529f4701fcfd81426ba6a074c0d2a64df044fbadf01e170f": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "ML-KEM-keyGen-FIPS203/internalProjection.json": {
+    "1708c2d54d17a53577cd56694c002ef7a6687baaf05d567a077fee770a56d713": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "d7a62a2c3476957f56dd8d24f9004ea6776ccfe995ffe71a65bb9506dc9c7b1b": {
       "count": 2,
       "first_seen": "2026-08-07",
@@ -151,9 +206,19 @@
       "count": 8,
       "first_seen": "2026-08-03",
       "last_seen": "2026-08-07"
+    },
+    "41fba17a98bd1f1964b0aadc5ea0c719a25c2a147a953a8671e55a5008363fec": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "SLH-DSA-keyGen-FIPS205/expectedResults.json": {
+    "d3f5ba0b5e729b1dfe7907ef8fd600b6318e98c2879baec73dbad8c1e55ad092": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "f35f74b6676d6b369c87e88c36698f28c14d5929d31e507d910288c69258afee": {
       "count": 2,
       "first_seen": "2026-08-07",
@@ -161,6 +226,11 @@
     }
   },
   "SLH-DSA-keyGen-FIPS205/prompt.json": {
+    "20a6614abc77fb6e9a6046727e07eddcd1d49bfad6d9b2cd6b8f01b5e05c2dc6": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "bce170976f257ee3dfc8c54ea46722ccb553539847daa6d8048f0216cc28b51c": {
       "count": 2,
       "first_seen": "2026-08-07",
@@ -168,6 +238,11 @@
     }
   },
   "SLH-DSA-sigGen-FIPS205/expectedResults.json": {
+    "4e0954ddcb751fd081ac46dcf96333cffb628ac6d1fcf1302804cd685b5cdeaf": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "71e8e0f7e4b0cfd1747314299204d9d4d50968d200a4ae873921eaa7aabeaad1": {
       "count": 1,
       "first_seen": "2026-10-03",
@@ -179,6 +254,11 @@
       "count": 1,
       "first_seen": "2026-10-03",
       "last_seen": "2026-10-03"
+    },
+    "b261941fdb250fa3f8613a1109b344d40fc96907afc327b0517780b387d4ed8a": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "SLH-DSA-sigVer-FIPS205/expectedResults.json": {
@@ -186,9 +266,19 @@
       "count": 1,
       "first_seen": "2026-10-03",
       "last_seen": "2026-10-03"
+    },
+    "f7a5744806df55bd603fbefc637f438756246f963cd5160c5596ec3c7919d3fe": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
     }
   },
   "SLH-DSA-sigVer-FIPS205/prompt.json": {
+    "42c00dcb860901b310ab6b3b3e25c6cb18d473306cb6a173a8675e93c88245ad": {
+      "count": 1,
+      "first_seen": "2026-12-15",
+      "last_seen": "2026-12-15"
+    },
     "4e7beb1233e47baa0acdd36417c66c45811aa40a4e32ffdb1a35d93b13b289fb": {
       "count": 1,
       "first_seen": "2026-10-03",

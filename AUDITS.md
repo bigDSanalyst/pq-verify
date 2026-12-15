@@ -369,7 +369,7 @@ code, with the 128 relevant roots of unity being stored in kNTTRoots."*
 ## Full-scheme KEM audit, including invalid keys
 
 `--audit-kem` drives a library's own `keypair_derand` / `enc_derand` / `dec`
-with NIST's ACVP vectors (NIST ACVP-Server `15c0f3d`, `ad33b3d`). Besides the
+with NIST's ACVP vectors (NIST ACVP-Server `c719d09`). Besides the
 byte-exact stages it feeds NIST's **invalid** keys and checks the library
 refuses them (nonzero return) while accepting the valid ones. In each
 parameter set:
@@ -459,7 +459,7 @@ pq-verify --audit-kem ./libpqclean768.so ML-KEM-768
 
 `--audit-dsa` drives a library's own ML-DSA key generation, signing and
 verification with every NIST ACVP ML-DSA vector for a parameter set (NIST
-ACVP-Server `2972def`, `a7f283c`: 25 keyGen, 120 sigGen, 60 sigVer), and
+ACVP-Server `c719d09`: 25 keyGen, 120 sigGen, 60 sigVer), and
 with Wycheproof's ML-DSA verify and sign vectors (`3fa63dd`), which add
 malleated hint encodings, out-of-range norms, wrong lengths and contexts
 over 255 bytes.
@@ -568,7 +568,7 @@ design.
 
 `--audit-slhdsa PATH SET` audits an SLH-DSA library (FIPS 205) through its
 own entry points, with every NIST ACVP SLH-DSA vector for the parameter set
-(ACVP-Server `112690e`: 10 keyGen, 52 sigGen and 42 sigVer cases per set,
+(ACVP-Server `c719d09`: 10 keyGen, 52 sigGen and 42 sigVer cases per set,
 1,248 over the twelve).
 
 Each FIPS 205 interface is a separate stage, and each case goes through the
@@ -683,7 +683,9 @@ fail it in the stages the mutant names. In slhdsa-c:
   verification stage), and a WOTS+ checksum left unshifted (every signing
   and verification stage);
 - signing that ignores `addrnd`, and pure signing that drops the context;
-- HashSLH-DSA writing SHA-384's OID for SHA-256;
+- HashSLH-DSA writing SHA-384's OID for SHA-256, which NIST's signing
+  vectors catch: signing and verification share the OID, so the pre-hash
+  round trip passes it;
 - HashSLH-DSA verification hashing SHA3-512 messages with SHA3-384, which
   passes every NIST vector;
 - seeded key generation building PK.root on the wrong layer;
@@ -1577,7 +1579,7 @@ against the jar pinned by sha256:
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-KEM-1024 | **VERIFIED** | 1,766/1,766 | 0 |
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-44 | **VERIFIED** | 274/274 | 210 |
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-65 | **VERIFIED** | 313/313 | 220 |
-| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-87 | **VERIFIED** | 336/336 | 219 |
+| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-87 | **VERIFIED** | 335/335 | 220 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-512 | **VERIFIED** | 1,489/1,489 | 0 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-768 | **VERIFIED** | 1,500/1,500 | 0 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-1024 | **VERIFIED** | 1,766/1,766 | 0 |

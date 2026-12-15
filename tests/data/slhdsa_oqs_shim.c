@@ -14,8 +14,7 @@
  *   -DPQVTEST_PLAIN_CTX         pure sign (no context) signs with the context "x"
  *   -DPQVTEST_SHORT_ADDRND      pure sign_with_ctx_str draws n - 1 bytes of addrnd
  *   -DPQVTEST_WRONG_HASH        the SHA2-384 algorithm signs and verifies as SHA2-256
- *   -DPQVTEST_VERIFY_WRONG_HASH the SHA2-384 algorithm verifies as SHA2-256; NIST
- *                               has no valid SHA2-384 sigVer case for this set
+ *   -DPQVTEST_VERIFY_WRONG_HASH the SHA2-384 algorithm verifies as SHA2-256
  *   -DPQVTEST_NO_KEYPAIR_RNG    keypair draws no randomness
  *   -DPQVTEST_BAD_SIGLEN        OQS_SIG_new gives the pure algorithm a signature
  *                               one byte short

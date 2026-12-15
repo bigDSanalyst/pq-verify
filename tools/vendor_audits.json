@@ -2890,8 +2890,7 @@
           "find": "0x65, 0x03, 0x04, 0x02, 0x01};",
           "replace": "0x65, 0x03, 0x04, 0x02, 0x02};",
           "fails": [
-            "sigGenPreHash",
-            "sigVerPreHash"
+            "sigGenPreHash"
           ]
         },
         {
