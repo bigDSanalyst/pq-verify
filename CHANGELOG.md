@@ -3,7 +3,21 @@
 All notable changes to pq-verify. This project follows [semantic
 versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.24.0] — 2026-12-16
+
+A release about what pq-verify checks against and where its results land.
+NIST regenerated its ML-KEM, ML-DSA and SLH-DSA sample vectors, and the
+bundle now pins them (ACVP-Server `c719d09`): the counts are unchanged, but
+the `--emit-prompt` ID of every ML-KEM, ML-DSA and SLH-DSA parameter set
+changes, so re-issue an outstanding prompt before verifying a response.
+Scheme-conformance findings have a rule of their own, `PQV016`, so code
+scanning closes those alerts under `PQV001` and opens them again under
+`PQV016`. The Action can run the constant-time check (`constant-time:
+true`), and from this release each release is also a container image on
+GitHub's registry, built from the release's attested wheel. The re-pinning
+doctor dates a NIST change by NIST's own commit, so an update can now be
+re-pinned, and the vector watcher no longer pushes. LIMITS.md now says that
+pq-verify does not check whether a library wipes its secrets.
 
 ### Changed
 
@@ -113,19 +127,20 @@ versioning](https://semver.org/spec/v2.0.0.html).
   it on mlkem-native's ML-KEM-768, which must verify with both constant-time
   stages run and its SARIF in code scanning.
 
-- **A container image, built from the release's wheel.** `Dockerfile`
-  installs the wheel a release ships, with its `[full]` extras at the versions
-  `constraints-reference.txt` pins, on `python:3.12-slim` pinned by digest, and
-  runs `pq-verify` as a user that is not root; `.dockerignore` keeps the build
-  context to the wheel and that file. A new job in `release.yml`, after the
-  build job, checks the `dist` artifact against `SHA256SUMS.txt` and verifies
-  the wheel's attestation (SLSA provenance signed by `release.yml`, for the
-  released commit, on a runner GitHub hosts), since the checksums come in the
-  artifact with the wheel. It then builds the image from it, pushes it to
-  `ghcr.io/bigdsanalyst/pq-verify:<version>` and attests its build provenance.
-  Dependabot proposes new digests for the base image. Pull requests build it and run it, through the
-  NIST suites with no network, and push nothing (`oci-image.yml`). The first
-  image will be the next release's.
+- **A container image, built from the release's wheel.** `Dockerfile` installs
+  the wheel a release ships, with its `[full]` extras at the versions
+  `constraints-reference.txt` pins, on the official Python slim image pinned
+  by digest, and runs `pq-verify` as a user that is not root; `.dockerignore`
+  keeps the build context to the wheel and that file. A new job in
+  `release.yml`, after the build job, checks the `dist` artifact against
+  `SHA256SUMS.txt` and verifies the wheel's attestation (SLSA provenance
+  signed by `release.yml`, for the released commit, on a runner GitHub hosts),
+  since the checksums come in the artifact with the wheel. It then builds the
+  image from it, pushes it to `ghcr.io/bigdsanalyst/pq-verify:<version>` and
+  attests its build provenance. Dependabot proposes new digests for the base
+  image. Pull requests build it and run it, through the NIST suites with no
+  network, and push nothing (`oci-image.yml`). This release is the first with
+  an image.
 
 ### Fixed
 
