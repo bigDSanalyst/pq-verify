@@ -226,6 +226,13 @@ def test_full_coverage_fails_a_partial_harness_audit(tmp_path, monkeypatch):
 
 
 def test_full_coverage_fails_a_partial_contained_audit(tmp_path, monkeypatch):
+    # No fresh questions here. Without kyber-py they cannot be built, the run
+    # is degraded, and --require-full-coverage fails it for that alone, as it
+    # should; the scope's own branch would go untested behind it.
+    from pq_verify import contained
+    real = contained.pqverify_audit_contained
+    monkeypatch.setattr(contained, "pqverify_audit_contained",
+                        lambda *a, **kw: real(*a, **dict(kw, fresh=0)))
     argv = ("--audit-contained", _contained_lib(tmp_path), "ML-KEM-512", "--accumulated", "0")
     _verified_partial(tmp_path, *argv)
     _as_full_scope(monkeypatch, "pq_verify.contained", "pqverify_audit_contained")
