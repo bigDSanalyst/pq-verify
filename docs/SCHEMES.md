@@ -48,7 +48,11 @@ coefficient 0.5% too large, still signs validly; on every key tried, each
 failed this by more than 21 standard deviations. A signer that redraws
 whenever a coefficient of s2 passes 3.6σ also signs validly, its variance
 within the scale test's limit; the distribution test fails it by more than
-7 standard deviations.
+7 standard deviations. Two more tests hold the coefficients to exact values
+of the discrete Gaussian: the variance of log|x/y| over neighbouring nonzero
+coefficients, which a sampler drawing too few small values moves, and SAGA's
+chi-square of the signed coefficients, which a sampler returning extra zeros
+fails.
 
 With `--constant-time`, signing also runs under Valgrind memcheck, with the
 secret key and the signer's randomness marked secret. Falcon's signer

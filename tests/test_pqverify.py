@@ -9151,7 +9151,8 @@ def _sampler_checks(acc, asked):
 
 def test_sampler_statistics_pass_an_exact_gaussian():
     res = _sampler_checks(_sampler_acc(_gaussian_rows(2026, 400)), 400)
-    assert set(res) == {"valid", "centred", "scale", "symmetric", "covariance", "shape"}
+    assert set(res) == {"valid", "centred", "scale", "symmetric", "covariance", "shape",
+                        "logratio", "integer"}
     assert all(ok for ok, _z, _d in res.values()), res
     assert "400 of 400" in res["valid"][2]
     assert "s1: chi-square" in res["shape"][2] and "(24 bins)" in res["shape"][2]
@@ -9332,9 +9333,9 @@ def test_fndsa_audit_sampler_stage_is_not_applicable_without_a_signer(tmp_path):
     so = _fndsa_shim(tmp_path)
     r = _fndsa_audit(so)
     assert "sampler" not in r["detail"]
-    assert r["not_applicable"]["sampler"] == [6, "no keypair and signing entry points"]
+    assert r["not_applicable"]["sampler"] == [8, "no keypair and signing entry points"]
     r = _fndsa_audit(so, signatures=0)
-    assert r["not_applicable"]["sampler"] == [6, "not asked (--fndsa-signatures 0)"]
+    assert r["not_applicable"]["sampler"] == [8, "not asked (--fndsa-signatures 0)"]
     assert r["sampler"]["signatures_asked"] == 0
 
 
@@ -9356,28 +9357,31 @@ def test_fndsa_report_prints_the_sampler_z_scores(tmp_path, monkeypatch):
     from pq_verify import fndsa_stats
     from pq_verify.fndsa_audit import pqverify_audit_fndsa
 
-    def stand_in(v, tally, signatures=fndsa_stats.SIGNATURES):
+    def stand_in(v, tally, signatures=fndsa_stats.SIGNATURES, alpha=None):
         zs = {"valid": None, "centred": -0.09, "scale": 0.51, "symmetric": 1.96,
-              "covariance": 0.77, "shape": -0.42}
+              "covariance": 0.77, "shape": -0.42, "logratio": 0.35, "integer": -1.20}
         for name in fndsa_stats.CHECKS:
             tally.rec("sampler", True, f"{name}: stand-in", "")
         return {"signatures_asked": signatures, "signatures": signatures,
-                "threshold": fndsa_stats.THRESHOLD,
+                "threshold": fndsa_stats.THRESHOLD, "alpha": alpha,
                 "checks": {k: {"ok": True, "z": z, "detail": ""} for k, z in zs.items()}}
 
-    def report(so):
+    def report(so, **kw):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            r = pqverify_audit_fndsa(so, "FN-DSA-512", verbose=True)
+            r = pqverify_audit_fndsa(so, "FN-DSA-512", verbose=True, **kw)
         return r, buf.getvalue()
 
     so = _fndsa_shim(tmp_path)
     monkeypatch.setattr(fndsa_stats, "run", stand_in)
     r, out = report(so)
-    assert r["detail"]["sampler"] == (6, 6)
+    assert r["detail"]["sampler"] == (8, 8)
     assert ("sampler: 1000 signatures under one key; centred z = -0.09, "
             "scale z = +0.51, symmetric z = +1.96, covariance z = +0.77, "
-            "shape z = -0.42 (limit 6)") in out
+            "shape z = -0.42, logratio z = +0.35, integer z = -1.20 (limit 6)") in out
+    r, out = report(so, sampler_alpha=1e-3)     # the family-wise limits reach the stage
+    assert r["sampler"]["alpha"] == 1e-3
+    assert "integer z = -1.20 (family-wise alpha 0.001)" in out
     monkeypatch.undo()
     r, out = report(so)                 # the stage did not run: no such line
     assert "sampler" not in r["detail"] and "under one key;" not in out
