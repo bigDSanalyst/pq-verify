@@ -392,7 +392,8 @@ def limits(alpha=None):
     for family in FAMILIES:
         for name in family:
             share = alpha / len(FAMILIES) / len(family)
-            out[name] = normal.inv_cdf(1 - (share / 2 if name in TWO_SIDED else share))
+            # -inv_cdf(tail), not inv_cdf(1 - tail): 1 - tail rounds to 1 below 1e-16
+            out[name] = -normal.inv_cdf(share / 2 if name in TWO_SIDED else share)
     return out
 
 

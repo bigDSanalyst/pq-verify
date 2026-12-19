@@ -16,10 +16,11 @@ versioning](https://semver.org/spec/v2.0.0.html).
   few small values. `integer` is SAGA's pooled chi-square of the signed
   coefficients against the parameter set's own σ (1,171 buckets for
   FN-DSA-512 at 1,000 signatures), which sees extra zeros. Each is held to 6
-  standard deviations, like the others; `fndsa_stats.run(..., alpha=)` and
-  `pqverify_audit_fndsa(..., sampler_alpha=)` hold the stage to a
-  family-wise false-alarm rate instead (a third each to the old checks, the
-  log-ratio and the chi-square). A correct library now fails the stage
+  standard deviations, like the others; `--fndsa-alpha ALPHA`
+  (`sampler_alpha=` in `pqverify_audit_fndsa`, `alpha=` in
+  `fndsa_stats.run`) holds the stage to a family-wise false-alarm rate
+  instead, a third each to the old checks, the log-ratio and the
+  chi-square: at 0.001, a correct library fails about one audit in 1,250. A correct library now fails the stage
   about 3.6 times in 10^8 audits of FN-DSA-512 (from 3.3) and 2.2 times in
   10^8 of FN-DSA-1024 (from 1.9). On PQClean's Falcon, 90 keys of 1,000
   signatures stayed within 2.7 and 2.9 on them. The stage now counts eight

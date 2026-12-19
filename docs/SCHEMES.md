@@ -52,7 +52,9 @@ within the scale test's limit; the distribution test fails it by more than
 of the discrete Gaussian: the variance of log|x/y| over neighbouring nonzero
 coefficients, which a sampler drawing too few small values moves, and SAGA's
 chi-square of the signed coefficients, which a sampler returning extra zeros
-fails.
+fails. Each test fails beyond 6 standard deviations; `--fndsa-alpha 0.001`
+holds them instead to a family-wise false-alarm rate of 0.001, which catches
+smaller defects at the cost of failing about one correct audit in 1,250.
 
 With `--constant-time`, signing also runs under Valgrind memcheck, with the
 secret key and the signer's randomness marked secret. Falcon's signer

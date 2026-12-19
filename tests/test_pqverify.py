@@ -9349,6 +9349,38 @@ def test_fndsa_cli_sampler_options(tmp_path):
         assert code == 2 and "between 100 and 100000" in out
     code, out = _cli("--audit-fndsa", so, "FN-DSA-512", "--fndsa-signatures", "0")
     assert code == 0 and "not asked (--fndsa-signatures 0)" in out
+    code, out = _cli("--fndsa-alpha", "0.001", "--fndsa")
+    assert code == 2 and "--audit-fndsa" in out
+    for bad in ("0", "1", "-0.001", "1.5", "nan", "inf"):
+        code, out = _cli("--audit-fndsa", so, "FN-DSA-512", "--fndsa-alpha", bad)
+        assert code == 2 and "strictly between 0 and 1" in out, bad
+
+
+def test_fndsa_cli_alpha_reaches_the_sampler_stage(tmp_path, monkeypatch):
+    """--fndsa-alpha is handed to the sampler stage and named on its report
+    line; without it the stage keeps its 6-standard-deviation limits. The
+    shim cannot sign, so the stage is stood in for, as in the next test."""
+    from pq_verify import fndsa_stats
+    seen = []
+
+    def stand_in(v, tally, signatures=fndsa_stats.SIGNATURES, alpha=None):
+        seen.append(alpha)
+        for name in fndsa_stats.CHECKS:
+            tally.rec("sampler", True, f"{name}: stand-in", "")
+        return {"signatures_asked": signatures, "signatures": signatures,
+                "threshold": fndsa_stats.THRESHOLD, "alpha": alpha,
+                "checks": {k: {"ok": True, "z": None if k == "valid" else 0.5, "detail": ""}
+                           for k in fndsa_stats.CHECKS}}
+
+    so = _fndsa_shim(tmp_path)
+    _IN_PROCESS_SHIMS.add(so)
+    monkeypatch.setattr(fndsa_stats, "run", stand_in)
+    code, out = _cli("--audit-fndsa", so, "FN-DSA-512", "--fndsa-alpha", "0.001")
+    assert code == 0 and seen == [0.001]
+    assert "integer z = +0.50 (family-wise alpha 0.001)" in out
+    code, out = _cli("--audit-fndsa", so, "FN-DSA-512")
+    assert code == 0 and seen == [0.001, None]
+    assert "integer z = +0.50 (limit 6)" in out
 
 
 def test_fndsa_report_prints_the_sampler_z_scores(tmp_path, monkeypatch):
