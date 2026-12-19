@@ -5,6 +5,30 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Two more tests of FN-DSA signatures' statistics** (`--audit-fndsa`'s
+  sampler stage, `pq_verify/fndsa_stats.py`). `logratio` holds the variance
+  of log|x/y| over neighbouring nonzero coefficients to its value for the
+  discrete Gaussian, from the second-order Mellin–zeta form
+  (`logratio_reference()`, 1.2e-13 from the exact sum at FN-DSA-512's σ); it
+  is scale-free and sign-free, and moves when a sampler draws too many or too
+  few small values. `integer` is SAGA's pooled chi-square of the signed
+  coefficients against the parameter set's own σ (1,171 buckets for
+  FN-DSA-512 at 1,000 signatures), which sees extra zeros. Each is held to 6
+  standard deviations, like the others; `--fndsa-alpha ALPHA`
+  (`sampler_alpha=` in `pqverify_audit_fndsa`, `alpha=` in
+  `fndsa_stats.run`) holds the stage to a family-wise false-alarm rate
+  instead, a third each to the old checks, the log-ratio and the
+  chi-square: at 0.001, a correct library fails about one audit in 1,250. A correct library now fails the stage
+  about 3.6 times in 10^8 audits of FN-DSA-512 (from 3.3) and 2.2 times in
+  10^8 of FN-DSA-1024 (from 1.9). On PQClean's Falcon, 90 keys of 1,000
+  signatures stayed within 2.7 and 2.9 on them. The stage now counts eight
+  checks per parameter set: the FN-DSA vendor rows record 16/16 statistics,
+  PQClean's result is 38,951/38,953 (its constant-time finding unchanged)
+  and liboqs's 245/245 per row; the mutant whose σ is 2% low now fails the
+  chi-square too.
+
 ### Changed
 
 - **v2.24.0 has its own Zenodo deposit**,

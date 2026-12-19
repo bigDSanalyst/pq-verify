@@ -40,23 +40,62 @@ sampler gives:
                 its own (25 bins for FN-DSA-512 at 1,000 signatures, 26 for
                 FN-DSA-1024); Pearson's chi-square, summed over the two; see
                 shape().
-A test fails beyond 6 standard deviations (the chi-squares one-sided). A
-correct library fails one about three times in 10^8 audits of FN-DSA-512 and
-twice in 10^8 of FN-DSA-1024, mostly on the centring and covariance
-chi-squares: the exact tail at 6 standard deviations is 1.4e-8 for each on
-FN-DSA-512 (1,024 degrees of freedom; the covariance's, matched as a scaled
-chi-square, about 1,017) and 7.1e-9 on FN-DSA-1024, against 2.0e-9 for each
-of the scale and symmetry tests, which are near normal, and at most 7.1e-10
-for the shape. The shape's chi-square, on 48 degrees of freedom (50 for
-FN-DSA-1024), is too skewed for (chi2 - d) / sqrt(2d); its z is Wilson and
-Hilferty's normal score, which reaches 6 where the chi-square's exact tail
-is 7.1e-10, and fitting sigma only lowers that (Chernoff and Lehmann).
+    logratio    the variance of log|x/y| over the pairs of nonzero
+                neighbours (s[2i], s[2i+1]), against its value for
+                D_{Z,sigma} from the second-order Mellin-zeta form of the
+                log-ratio paper (logratio_reference(), 1.2e-13 from the
+                exact sum). The ratio drops the scale, |.| the sign, and a
+                pair with a zero is not counted; what moves it is mass taken
+                from or given to the small values, where log|x| has its
+                largest leverage and the shape test's first bin pools
+                |x| <= 13. A sampler that draws again 12% of the time when
+                |x| <= 3 moves it by about 9 standard errors at 1,000
+                signatures, every test above passing; see logratio().
+    integer     SAGA's chi-square: the signed coefficients, s1 and s2
+                together, against D_{Z,sigma} at the parameter set's own
+                sigma, in SAGA's buckets (pooled from the left until each
+                expects 10 draws: 1,171 for FN-DSA-512 at 1,000 signatures,
+                1,253 for FN-DSA-1024), with no coefficient past SAGA's
+                14 sigma. It sees what the log-ratio cannot: a sampler that
+                returns 0 for 0.12% of its draws fails it at about 11 and
+                passes every other test; see integer().
+A test fails beyond 6 standard deviations (the chi-squares one-sided, the
+log-ratio two-sided). A correct library fails one about 3.6 times in 10^8
+audits of FN-DSA-512 and 2.2 times in 10^8 of FN-DSA-1024, mostly on the
+centring and covariance chi-squares: the exact tail at 6 standard
+deviations is 1.4e-8 for each on FN-DSA-512 (1,024 degrees of freedom; the
+covariance's, matched as a scaled chi-square, about 1,017) and 7.1e-9 on
+FN-DSA-1024, against 2.0e-9 for each of the scale and symmetry tests, which
+are near normal, 2.0e-9 for the log-ratio, 9.7e-10 for the integer
+chi-square and at most 7.1e-10 for the shape. The shape's chi-square, on 48
+degrees of freedom (50 for FN-DSA-1024), is too skewed for
+(chi2 - d) / sqrt(2d); its z is Wilson and Hilferty's normal score, which
+reaches 6 where the chi-square's exact tail is 7.1e-10, and fitting sigma
+only lowers that (Chernoff and Lehmann). The integer chi-square's score
+reaches 6 at its exact tail of 9.7e-10, for 100 to 100,000 signatures. The
+log-ratio's z is a studentised variance: a squared log-ratio has skewness
+3.45, but over 509,500 pairs the one-term Edgeworth expansion puts 1.3e-9
+of the tail below -6 and 0.6e-9 above +6.
+
+alpha= (limits()) holds the checks to a family-wise false-alarm rate
+instead: a third of it to the first five checks together, a third to the
+log-ratio, a third to the integer chi-square, as procedure (vi) of the
+log-ratio paper does at 1e-3. Simulated audits of independent D_{Z,sigma}
+coefficients (20,000 of FN-DSA-512 at 1,000 signatures, the covariance
+test left out) fail 0.080% of the time at alpha = 1e-3; a sampler that
+draws again 7.5% of the time when |x| <= 3 fails 99.4% of them, the first
+five checks alone, at the same rate, 2%.
 
 On PQClean's Falcon, 149 keys (116 of FN-DSA-512, 33 of FN-DSA-1024, 1,000
 signatures each) stayed within 3.7 on the first three tests; the 95 of them
 run with the covariance test (68 and 27) within 3.1 on it, and the 84 run
 with the shape test (60 and 24) within 2.3 on it, its z averaging -0.34 and
--0.01 with standard deviations of 0.86 and 0.91. Simulated spherical
+-0.01 with standard deviations of 0.86 and 0.91. The 90 run with the
+log-ratio and integer tests (60 and 30) stayed within 2.7 on the first, its
+z averaging +0.11 and +0.12 with standard deviations of 1.08 and 0.81, and
+within 2.9 on the second (-0.07 and -0.23; 0.97 and 1.23); their variance
+of log|x/y|, pooled, is 2.27812 +- 0.00077 against 2.277494 for FN-DSA-512
+and 2.28000 +- 0.00057 against 2.279544 for FN-DSA-1024. Simulated spherical
 Gaussian signatures give the covariance's z a mean of +0.08 +- 0.10 and a
 standard deviation of 0.94 (80 runs of FN-DSA-512). Simulated audits of
 independent D_{Z,sigma} coefficients give the shape's z a mean of -0.21
@@ -80,7 +119,14 @@ sign validly:
     variance is only about half a percent low (the scale test's z -0.1 to
     -4.8).
 The shape test, run on half the keys of the first three (29), saw none of
-them, staying within 2.0.
+them, staying within 2.0. On 2 keys of each, the log-ratio saw none of the
+four (|z| within 1.6), and the integer chi-square failed the sigma 2% low
+alone (z 12.4 and 13.3). No planted signer moves the log-ratio. Its defect,
+mass moved at the small values, is hard for a valid signature to carry:
+each coefficient is a basis-weighted sum of many draws, which averages a
+sampler's own faults towards a Gaussian, and a change to s2 alone changes
+s1 = c - s2 h with it and breaks the norm bound, so what remains is a rule
+that redraws finished signatures, as the fourth signer does on its tail.
 
 Not seen here:
   - a defect inside the sampler that the signing basis averages away. Each
@@ -109,15 +155,29 @@ import bisect as _bisect
 import cmath as _cmath
 import math as _math
 from collections import Counter as _Counter
+from statistics import NormalDist as _NormalDist
 
 from . import fndsa as F
 
 SIGMA = {9: 165.7366171829776, 10: 168.38857144654395}   # Falcon round 3's sigma
 SIGNATURES = 1000
 THRESHOLD = 6.0
-CHECKS = ("valid", "centred", "scale", "symmetric", "covariance", "shape")
+CHECKS = ("valid", "centred", "scale", "symmetric", "covariance", "shape",
+          "logratio", "integer")
 SHAPE_BINS = 16         # bins of |x| of equal probability...
 SHAPE_TAIL = 50         # ...the top one halved while each half expects this many
+INTEGER_TAU = 14        # SAGA's support for D_{Z,sigma}: -ceil(14 sigma) <= x < ceil(14 sigma)...
+INTEGER_POOL = 10       # ...its integers pooled from the left until each bucket expects this many
+# alpha=: the stage's family-wise false-alarm rate, a third to each family
+# (Bonferroni), each family's third split evenly among its checks
+FAMILIES = (("centred", "scale", "symmetric", "covariance", "shape"), ("logratio",),
+            ("integer",))
+TWO_SIDED = frozenset({"scale", "symmetric", "logratio"})
+# The constants of logratio_reference(), from mpmath at 40 digits:
+_EULER = 0.57721566490153286        # Euler's constant
+_ZETA2_0 = -2.0063564559085849      # zeta''(0) = gamma_1 + gamma^2/2 - pi^2/24 - log(2 pi)^2/2
+_DF1 = -0.015224228529196635        # zeta'(-2)/2 = -zeta(3)/(8 pi^2)
+_DF2 = 0.032881758093712598         # -zeta''(-2)/2
 
 
 def _message(i):
@@ -130,7 +190,9 @@ def accumulator(logn):
     return {"logn": logn, "count": 0, "invalid": 0, "first_invalid": None,
             "sums": [0] * (2 * n), "squares": 0, "positive": 0, "negative": 0,
             "largest_norm": 0, "r11": [0] * n, "r22": [0] * n, "r12": [0] * n,
-            "abs1": _Counter(), "abs2": _Counter()}
+            "abs1": _Counter(), "abs2": _Counter(), "signed": _Counter(),
+            # pairs of nonzero neighbours, then the power sums 1..4 of their log|x/y|
+            "logratio": [0, 0.0, 0.0, 0.0, 0.0]}
 
 
 def _adj(x):
@@ -155,6 +217,26 @@ def add(acc, s):
     s1, s2 = list(s[:n]), list(s[n:])
     acc["abs1"].update(map(abs, s1))
     acc["abs2"].update(map(abs, s2))
+    acc["signed"].update(s)
+    # log|x/y| for the neighbours (x, y) = (s[2i], s[2i + 1]), both nonzero;
+    # n is even, so no pair straddles s1 and s2
+    log = _math.log
+    pairs, p1, p2, p3, p4 = 0, 0.0, 0.0, 0.0, 0.0
+    for x, y in zip(s[0::2], s[1::2]):
+        if x and y:
+            r = log(abs(x)) - log(abs(y))
+            r2 = r * r
+            pairs += 1
+            p1 += r
+            p2 += r2
+            p3 += r2 * r
+            p4 += r2 * r2
+    lr = acc["logratio"]
+    lr[0] += pairs
+    lr[1] += p1
+    lr[2] += p2
+    lr[3] += p3
+    lr[4] += p4
     # s1 adj(s1), s2 adj(s2) and s1 adj(s2), exactly: at each root w of
     # X^n + 1 they are |s1(w)|^2, |s2(w)|^2 and s1(w) conj(s2(w)), the
     # covariance of (s1, s2) at that point of the FFT, summed
@@ -201,9 +283,11 @@ def collect(v, pk, sk, count):
     return acc
 
 
-def analyse(acc, asked):
+def analyse(acc, asked, alpha=None):
     """[(check, ok, z, detail)] from collect()'s accumulators. `asked` is
-    how many signatures were requested."""
+    how many signatures were requested; `alpha`, if given, the family-wise
+    false-alarm rate to hold the statistical checks to (see limits())."""
+    lim = limits(alpha)
     logn = acc["logn"]
     sigma = SIGMA[logn]
     beta2 = F.PARAMS[logn][2]
@@ -220,16 +304,16 @@ def analyse(acc, asked):
     var = acc["squares"] / total
     chi2 = sum(t * t for t in acc["sums"]) / (N * var)
     z_mean = (chi2 - d) / _math.sqrt(2 * d)
-    out.append(("centred", z_mean <= THRESHOLD, z_mean,
+    out.append(("centred", z_mean <= lim["centred"], z_mean,
                 f"the {d} coefficient means: chi-square {chi2:.1f} on {d} degrees of "
                 f"freedom, z = {z_mean:+.2f} (a biased sampler shows as more)"))
     z_var = (var / sigma ** 2 - 1) / _math.sqrt(2 / total)
-    out.append(("scale", abs(z_var) <= THRESHOLD, z_var,
+    out.append(("scale", abs(z_var) <= lim["scale"], z_var,
                 f"variance {var / sigma ** 2:.4f} sigma^2 for sigma = {sigma:.2f}, "
                 f"z = {z_var:+.2f}"))
     pos, neg = acc["positive"], acc["negative"]
     z_sign = (pos - neg) / _math.sqrt(pos + neg) if pos + neg else 0.0
-    out.append(("symmetric", abs(z_sign) <= THRESHOLD, z_sign,
+    out.append(("symmetric", abs(z_sign) <= lim["symmetric"], z_sign,
                 f"{pos:,} positive and {neg:,} negative coefficients, z = {z_sign:+.2f}"))
     q, mean, sd = covariance(acc)
     if q is None:
@@ -237,7 +321,7 @@ def analyse(acc, asked):
                     "every signature is the same: nothing varies, so no covariance to test"))
     else:
         z_cov = (q - mean) / sd
-        out.append(("covariance", z_cov <= THRESHOLD, z_cov,
+        out.append(("covariance", z_cov <= lim["covariance"], z_cov,
                     f"the 2x2 covariance of (s1, s2) at the {d // 4} points of the FFT, "
                     f"against the variance times I: Q = {q:.1f}, {mean:.0f} +- {sd:.1f} for "
                     f"a spherical sampler, z = {z_cov:+.2f} (a covariance of the wrong "
@@ -246,24 +330,176 @@ def analyse(acc, asked):
     if parts is None:
         out.append(("shape", False, None,
                     "every coefficient of s1 or of s2 is 0: no distribution to test"))
-        return out
-    chi2 = sum(p["chi2"] for p in parts)
-    df = sum(p["df"] for p in parts)
-    z_shape = wilson_hilferty(chi2, df)
-    worst = max(parts, key=lambda p: p["worst"]["part"])
-    w = worst["worst"]
-    where = (f"|{worst['name']}| >= {w['lo']} ({w['lo'] / worst['sigma']:.2f} sigma)"
-             if w["hi"] is None else
-             f"{w['lo']} <= |{worst['name']}| < {w['hi']} ({w['lo'] / worst['sigma']:.2f} "
-             f"to {w['hi'] / worst['sigma']:.2f} sigma)")
-    out.append(("shape", z_shape <= THRESHOLD, z_shape,
-                "|s1| and |s2| against the discrete Gaussian of each one's own mean square, "
-                + ", ".join(f"{p['name']}: chi-square {p['chi2']:.1f} on {p['df']} degrees of "
-                            f"freedom ({p['df'] + 1} bins)" for p in parts)
-                + f"; z = {z_shape:+.2f} (a distribution of the wrong shape shows as more); "
-                f"the bin furthest from it: {where}, {w['observed']:,} where {w['expected']:,.1f} "
-                f"were expected"))
+    else:
+        chi2 = sum(p["chi2"] for p in parts)
+        df = sum(p["df"] for p in parts)
+        z_shape = wilson_hilferty(chi2, df)
+        worst = max(parts, key=lambda p: p["worst"]["part"])
+        w = worst["worst"]
+        where = (f"|{worst['name']}| >= {w['lo']} ({w['lo'] / worst['sigma']:.2f} sigma)"
+                 if w["hi"] is None else
+                 f"{w['lo']} <= |{worst['name']}| < {w['hi']} ({w['lo'] / worst['sigma']:.2f} "
+                 f"to {w['hi'] / worst['sigma']:.2f} sigma)")
+        out.append(("shape", z_shape <= lim["shape"], z_shape,
+                    "|s1| and |s2| against the discrete Gaussian of each one's own mean square, "
+                    + ", ".join(f"{p['name']}: chi-square {p['chi2']:.1f} on {p['df']} degrees "
+                                f"of freedom ({p['df'] + 1} bins)" for p in parts)
+                    + f"; z = {z_shape:+.2f} (a distribution of the wrong shape shows as "
+                    f"more); the bin furthest from it: {where}, {w['observed']:,} where "
+                    f"{w['expected']:,.1f} were expected"))
+    lr = logratio(acc)
+    if lr is None:
+        out.append(("logratio", False, None,
+                    "fewer than two pairs of nonzero neighbours, or every pair the same "
+                    "ratio: no log-ratio variance to test"))
+    else:
+        out.append(("logratio", abs(lr["z"]) <= lim["logratio"], lr["z"],
+                    f"log|x/y| over the {lr['pairs']:,} pairs of nonzero neighbours "
+                    f"(s[2i], s[2i+1]): variance {lr['variance']:.5f} +- {lr['se']:.5f} "
+                    f"against {lr['reference']:.6f} for D_Z,sigma (its Mellin-zeta form), "
+                    f"z = {lr['z']:+.2f} (mass moved to or from the small values shows "
+                    f"here; zeros, signs and the scale do not)"))
+    ic = integer(acc)
+    w = ic["worst"]
+    span = (f"x = {w['lo']}" if w["lo"] == w["hi"] else f"{w['lo']} <= x <= {w['hi']}")
+    out.append(("integer", ic["z"] <= lim["integer"] and not ic["outliers"], ic["z"],
+                f"the signed coefficients against D_Z,sigma for sigma = {sigma:.2f}: "
+                f"chi-square {ic['chi2']:.1f} on {ic['df']} degrees of freedom "
+                f"({ic['df'] + 1} buckets, SAGA's, each expecting at least {INTEGER_POOL}), "
+                f"z = {ic['z']:+.2f} (a defect at a few integers, zero among them, shows as "
+                f"more); the bucket furthest from it: {span}, {w['observed']:,} where "
+                f"{w['expected']:,.1f} were expected"
+                + (f"; {ic['outliers']:,} coefficients beyond SAGA's support of "
+                   f"{INTEGER_TAU} sigma" if ic["outliers"] else "")))
     return out
+
+
+def limits(alpha=None):
+    """{check: the largest z it passes with}, |z| for the two-sided checks
+    (TWO_SIDED), z for the others. With no alpha every check has THRESHOLD.
+    With alpha, the family-wise false-alarm rate of the stage's statistical
+    checks (procedure (vi) of the log-ratio paper, at alpha = 1e-3): a third
+    to each of the three FAMILIES, by Bonferroni, each family's third shared
+    evenly among its checks, a two-sided check's share split between its
+    tails. Bonferroni needs no independence: the checks share their data,
+    and the stage's rate is at most alpha whatever their dependence."""
+    if alpha is None:
+        return {name: THRESHOLD for name in CHECKS[1:]}
+    if not 0 < alpha < 1:
+        raise ValueError(f"alpha must lie strictly between 0 and 1, not {alpha!r}")
+    normal = _NormalDist()
+    out = {}
+    for family in FAMILIES:
+        for name in family:
+            share = alpha / len(FAMILIES) / len(family)
+            # -inv_cdf(tail), not inv_cdf(1 - tail): 1 - tail rounds to 1 below 1e-16
+            out[name] = -normal.inv_cdf(share / 2 if name in TWO_SIDED else share)
+    return out
+
+
+def logratio_reference(sigma):
+    """Var[log|x/y|] for x and y independent from D_{Z,sigma} conditioned on
+    x, y != 0: 2 [F2/F0 - (F1/F0)^2], F_j = sum over m >= 1 of
+    (log m)^j exp(-m^2 / (2 sigma^2)). This is the second-order Mellin-zeta
+    form of Maino, "Harmonic-Sum Mellin Asymptotics for Logarithmic
+    Variances of One- and Two-Dimensional Discrete Gaussians" (Theorem 2.1
+    and Remark 2.2), each F_j to O(sigma^-4), so the variance to
+    O(sigma^-5 log sigma): 1.2e-13 off the exact sum at FN-DSA-512's sigma
+    and 1.1e-13 at FN-DSA-1024's, against a standard error near 5e-3 at
+    1,000 signatures. It is an asymptotic formula: at sigma = 2 it is still
+    within 1.2e-4, and no use for a base sampler's sigma near 1.3."""
+    a = sigma * _math.sqrt(_math.pi / 2)
+    log_2pi = _math.log(2 * _math.pi)
+    # mu = (psi(1/2) + log(2 sigma^2)) / 2, with psi(1/2) = -gamma - 2 log 2
+    mu = 0.5 * (-_EULER - 2 * _math.log(2) + _math.log(2 * sigma * sigma))
+    s2 = sigma * sigma
+    p0 = a - 0.5
+    p1 = a * mu + 0.5 * log_2pi + _DF1 / s2
+    p2 = a * (mu * mu + _math.pi ** 2 / 8) + _ZETA2_0 + _DF2 / s2
+    return 2 * (p2 / p0 - (p1 / p0) ** 2)
+
+
+def logratio(acc):
+    """The log-ratio gate: the sample variance V of log|x/y| over the pairs
+    of nonzero neighbours, against logratio_reference(sigma), as
+    z = (V - V_sigma) / sqrt((m4 - V^2) / pairs), m4 the sample's fourth
+    central moment. The ratio drops the scale and |.| the sign, and a pair
+    with a zero is not counted, so a wrong sigma, a sign bias or extra zeros
+    leave it alone; what moves it is mass taken from or given to the small
+    values (and, more weakly, the far tail), where log|x| has the most
+    leverage. None for fewer than two pairs or a sample of one ratio."""
+    pairs, p1, p2, p3, p4 = acc["logratio"]
+    if pairs < 2:
+        return None
+    m, e2, e3, e4 = p1 / pairs, p2 / pairs, p3 / pairs, p4 / pairs
+    c2 = e2 - m * m
+    c4 = e4 - 4 * m * e3 + 6 * m * m * e2 - 3 * m ** 4
+    v = c2 * pairs / (pairs - 1)
+    se2 = (c4 - v * v) / pairs
+    if se2 <= 0:
+        return None
+    ref = logratio_reference(SIGMA[acc["logn"]])
+    se = _math.sqrt(se2)
+    return {"pairs": pairs, "variance": v, "se": se, "reference": ref, "z": (v - ref) / se}
+
+
+def integer_buckets(sigma, total):
+    """(starts, probabilities): the buckets of SAGA's chi-square
+    (UnivariateSamples) for `total` draws from D_{Z,sigma}, on its support
+    -ceil(14 sigma) <= x < ceil(14 sigma). From the left, each integer joins
+    the next until the bucket expects INTEGER_POOL draws; the last bucket,
+    however small, joins the one before it. starts[i] is bucket i's least
+    integer; integer() counts anything below starts[0] in bucket 0 and
+    anything past the support in the last."""
+    top = _math.ceil(INTEGER_TAU * sigma)
+    w = [_math.exp(-k * k / (2 * sigma * sigma)) for k in range(-top, top)]
+    mass = _math.fsum(w)
+    least = INTEGER_POOL / total
+    starts, probs = [], []
+    start, cur = None, 0.0
+    for i, x in enumerate(w):
+        if start is None:
+            start = i - top
+        cur += x / mass
+        if cur >= least and i < len(w) - 1:
+            starts.append(start)
+            probs.append(cur)
+            start, cur = None, 0.0
+    if starts:
+        probs[-1] += cur
+    else:
+        starts, probs = [-top], [cur]
+    return starts, probs
+
+
+def integer(acc):
+    """Pearson's chi-square of the signed coefficients, s1 and s2 together,
+    against D_{Z,sigma} at the parameter set's own sigma (not fitted), in
+    SAGA's buckets (integer_buckets()): {chi2, df, z (Wilson and Hilferty's
+    normal score), worst bucket, outliers (coefficients past SAGA's support,
+    which fail the check whatever the chi-square)}."""
+    sigma = SIGMA[acc["logn"]]
+    hist = acc["signed"]
+    total = sum(hist.values())
+    top = _math.ceil(INTEGER_TAU * sigma)
+    starts, probs = integer_buckets(sigma, total)
+    observed = [0] * len(probs)
+    outliers = 0
+    for k, c in hist.items():
+        if not -top <= k < top:
+            outliers += c
+        observed[max(_bisect.bisect_right(starts, k) - 1, 0)] += c
+    chi2, worst = 0.0, None
+    for i, (o, p) in enumerate(zip(observed, probs)):
+        e = total * p
+        part = (o - e) ** 2 / e
+        chi2 += part
+        if worst is None or part > worst["part"]:
+            worst = {"part": part, "observed": o, "expected": e, "lo": starts[i],
+                     "hi": starts[i + 1] - 1 if i + 1 < len(starts) else top - 1}
+    df = max(len(probs) - 1, 1)
+    return {"chi2": chi2, "df": df, "z": wilson_hilferty(chi2, df), "worst": worst,
+            "outliers": outliers}
 
 
 def wilson_hilferty(chi2, df):
@@ -390,10 +626,13 @@ def covariance(acc):
     return q, 2 * n - 1, sd
 
 
-def run(v, tally, signatures=SIGNATURES):
-    """Record the stage 'sampler' in `tally`; returns what the report needs."""
+def run(v, tally, signatures=SIGNATURES, alpha=None):
+    """Record the stage 'sampler' in `tally`; returns what the report needs.
+    alpha: hold the checks to a family-wise false-alarm rate (limits())
+    instead of THRESHOLD each."""
+    lim = limits(alpha)
     info = {"signatures_asked": signatures, "signatures": 0, "threshold": THRESHOLD,
-            "checks": {}}
+            "alpha": alpha, "checks": {}}
     if not signatures:
         tally.not_applicable("sampler", len(CHECKS), "not asked (--fndsa-signatures 0)")
         return info
@@ -409,8 +648,8 @@ def run(v, tally, signatures=SIGNATURES):
         return info
     acc = collect(v, pk, sk, signatures)
     info["signatures"] = acc["count"]
-    for name, ok, z, detail in analyse(acc, signatures):
-        info["checks"][name] = {"ok": ok, "z": z, "detail": detail}
+    for name, ok, z, detail in analyse(acc, signatures, alpha):
+        info["checks"][name] = {"ok": ok, "z": z, "limit": lim.get(name), "detail": detail}
         tally.rec("sampler", ok, f"{name}: {signatures} signatures under one key",
                   "" if ok else detail)
     return info

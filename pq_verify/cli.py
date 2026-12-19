@@ -417,6 +417,15 @@ def build_parser():
                         "asks for under one key (default 1000, at least 100; 0 skips "
                         "the stage, reported as not applicable). Fewer signatures "
                         "resolve less bias")
+    p.add_argument("--fndsa-alpha", type=float, metavar="ALPHA",
+                   help="with --audit-fndsa: hold the sampler stage's statistical "
+                        "checks to a family-wise false-alarm rate ALPHA (for example "
+                        "0.001), a third of it to the five checks of the signatures' "
+                        "moments, covariance and shape, a third to the log-ratio, a "
+                        "third to SAGA's chi-square, instead of 6 standard deviations "
+                        "each (the default: a correct library fails about 4 audits in "
+                        "10^8). At 0.001 it fails at most 1 in 1,000, about 1 in 1,250 "
+                        "in simulation")
     p.add_argument("--slhdsa-symbol", action="append", default=[], metavar="ROLE=SYM",
                    help="with --audit-slhdsa: bind ROLE (keypair_seed, keypair, "
                         "sign_internal, verify_internal, sign, verify, sign_prehash, "
@@ -548,6 +557,7 @@ def _main(argv=None):
             ("--dsa-symbol", args.dsa_symbol, args.audit_dsa),
             ("--fndsa-symbol", args.fndsa_symbol, args.audit_fndsa),
             ("--fndsa-signatures", args.fndsa_signatures is not None, args.audit_fndsa),
+            ("--fndsa-alpha", args.fndsa_alpha is not None, args.audit_fndsa),
             ("--slhdsa-symbol", args.slhdsa_symbol, args.audit_slhdsa),
             ("--constant-time", args.constant_time,
              args.audit_kem or args.audit_dsa or args.audit_mceliece or args.audit_fndsa),
@@ -572,6 +582,7 @@ def _main(argv=None):
             _parent = {"--audit-hbs-full": "--audit-hbs",
                        "--fndsa-symbol": "--audit-fndsa",
                        "--fndsa-signatures": "--audit-fndsa",
+                       "--fndsa-alpha": "--audit-fndsa",
                        "--slhdsa-symbol": "--audit-slhdsa",
                        "--symbol-prefix": "--audit-kem, --audit-dsa, --audit-slhdsa, "
                                           "--audit-fndsa, --audit-mceliece, --audit-hqc "
@@ -886,6 +897,10 @@ def _main(argv=None):
             print("  --fndsa-signatures must be 0 (skip the sampler stage) or between "
                   "100 and 100000")
             return 2
+        if args.fndsa_alpha is not None and not 0 < args.fndsa_alpha < 1:
+            print("  --fndsa-alpha must lie strictly between 0 and 1: the family-wise "
+                  "false-alarm rate, for example 0.001")
+            return 2
         _fpr_seed = None
         if args.fresh_seed:
             try:
@@ -908,7 +923,8 @@ def _main(argv=None):
             fna_result, _loaded, fna_reason = _isolated(
                 args, "pq_verify.fndsa_audit", "pqverify_audit_fndsa", _p, _ps,
                 symbols=_syms, prefix=args.symbol_prefix, fpr_seed=_fpr_seed,
-                signatures=args.fndsa_signatures, constant_time=args.constant_time)
+                signatures=args.fndsa_signatures, constant_time=args.constant_time,
+                sampler_alpha=args.fndsa_alpha)
             _bound = _bind_loaded(fna_artifact, _loaded)
             fna_reason = fna_reason or _bound
             if fna_reason:

@@ -553,7 +553,8 @@ def _print_constant_time(ct):
 
 
 def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=True,
-                         prefix=None, fpr_seed=None, signatures=None, constant_time=False):
+                         prefix=None, fpr_seed=None, signatures=None, constant_time=False,
+                         sampler_alpha=None):
     """Audit a third-party FN-DSA library; see the module docstring.
 
     Returns None when it cannot be audited at all (an ambiguous symbol, or no
@@ -564,6 +565,9 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
     sampler stage asks for (default fndsa_stats.SIGNATURES; 0 skips it, as
     not applicable). constant_time: also sign under Valgrind memcheck
     (pq_verify.ct_fndsa); the result's 'constant_time' holds what it saw.
+    sampler_alpha: hold the sampler stage's statistical checks to this
+    family-wise false-alarm rate (fndsa_stats.limits()) instead of
+    fndsa_stats.THRESHOLD each.
     """
     from . import fndsa_fpr, fndsa_stats
     from .core import DEGRADED
@@ -590,7 +594,7 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
         print("=" * 68)
     T = run(v)
     sampler = fndsa_stats.run(v, T, fndsa_stats.SIGNATURES if signatures is None
-                              else signatures)
+                              else signatures, alpha=sampler_alpha)
     fpr = fndsa_fpr.run(v.path, v.exported, v.set, T, prefix=v.prefix, seed=fpr_seed)
     if fpr["reference"] not in (None, "confirmed"):
         DEGRADED["skipped_checks"].append(f"FN-DSA emulated arithmetic ({param_set})")
@@ -643,7 +647,8 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
         if zs:
             print(f"  sampler: {sampler['signatures']} signatures under one key; "
                   + ", ".join(f"{k} z = {z:+.2f}" for k, z in zs)
-                  + f" (limit {fndsa_stats.THRESHOLD:g})")
+                  + (f" (family-wise alpha {sampler['alpha']:g})" if sampler.get("alpha")
+                     else f" (limit {fndsa_stats.THRESHOLD:g})"))
         if impls:
             print(f"  fpr_*: inputs from seed {fpr['seed']}"
                   + (" (supplied)" if fpr["seed_supplied"] else ""))

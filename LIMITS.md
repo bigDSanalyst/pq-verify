@@ -184,10 +184,13 @@ about the library is claimed.
   - **The sampler, through its signatures.** 1,000 signatures under one
     of the library's keys are tested for centring, symmetry, variance σ²
     (over all the coefficients together), the shape of their covariance
-    (at each point of the FFT) and the distribution of their coefficients
+    (at each point of the FFT), the distribution of their coefficients
     (|s1| and |s2| each against the discrete Gaussian of their own
-    variance), each to 6 standard deviations. It tests what the signatures
-    show, not the sampler inside them:
+    variance), the variance of log|x/y| over neighbouring nonzero
+    coefficients (against its exact value for the discrete Gaussian) and
+    SAGA's chi-square of the signed coefficients, each to 6 standard
+    deviations. It tests what the signatures show, not the sampler inside
+    them:
     - a defect inside the sampler that the signing basis averages away
       passes. Each coefficient of a signature is a weighted sum of 2n of
       the sampler's draws, near Gaussian whatever their own shape: a base
@@ -212,10 +215,16 @@ about the library is claimed.
       one whose conditioning coefficient was 10% off, did not finish
       1,000 signatures in 240 s and 400 s, where a correct build takes
       about 9 s (measured);
-    - a correct library fails it about three times in 10^8 audits of
-      FN-DSA-512 and twice in 10^8 of FN-DSA-1024, mostly on the centring
-      and covariance tests, whose chi-squares have a heavier tail than a
-      normal one.
+    - the log-ratio test has caught no planted signer the other tests
+      miss: what moves it, mass moved at the small values, is hard for a
+      valid signature to carry (the basis averages a sampler's faults, and
+      a change to s2 alone breaks the signature), so it guards against a
+      rule that redraws finished signatures on their small coefficients,
+      which no library is known to have;
+    - a correct library fails it about 3.6 times in 10^8 audits of
+      FN-DSA-512 and 2.2 times in 10^8 of FN-DSA-1024, mostly on the
+      centring and covariance tests, whose chi-squares have a heavier tail
+      than a normal one.
   - **Not checked at all:** the FFT, `ffSampling` as such, and timing.
 - **Classic McEliece.** Encapsulation's error vectors are checked for
   weight, validity and repetition, not for their distribution. A pass says
