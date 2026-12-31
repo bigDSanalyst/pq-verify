@@ -372,7 +372,9 @@ class VendorSLHDSA:
                     "preHashVerify": self.sym.get("sign_prehash") and (
                         f"{self.sym.get('sign_prehash')} / {self.sym.get('verify_prehash')}"),
                     "unknownPreHash": "pre-hash entry points",
-                    "rbgFailure": self.sym.get("keypair"), "sizes": "size functions"})
+                    "rbgFailure": self.sym.get("keypair"),
+                    "sizes": "size functions" if any(
+                        self.has(r) for r in ("pk_size", "sk_size", "sig_size")) else None})
         return via
 
     def symbols(self):
@@ -960,9 +962,17 @@ def pqverify_audit_slhdsa(so_path, param_set="SLH-DSA-SHA2-128f", symbols=None, 
     p_all = sum(p for p, _ in T.detail.values())
     t_all = sum(t for _, t in T.detail.values())
     na_all = sum(c for c, _ in T.na.values())
-    verified = p_all == t_all and t_all > 0
-    status = coverage.status(verified, T.detail)
     via = v.via_map()
+    # Each stage's outcome, and the verdict from them alone (pq_verify.verdict).
+    # The stages this audit requires are named, so one that never ran is not
+    # run, not absent: NIST's above, as not_run:<stage>, and every edge stage,
+    # each of which the run scores or declares not applicable. `sizes` alone
+    # has neither where the library reports no size.
+    from . import verdict as V
+    outcomes = V.stage_outcomes(
+        T.detail, required=[s for s in EDGE_STAGES if s != "sizes" or via["sizes"]],
+        not_applicable=T.na)
+    status, verified = V.verdict(outcomes)
     if verbose:
         for s in STAGES + EDGE_STAGES:
             if coverage.NOT_RUN + s in T.detail:
@@ -975,13 +985,15 @@ def pqverify_audit_slhdsa(so_path, param_set="SLH-DSA-SHA2-128f", symbols=None, 
                 print(f"  n/a   {s:15s} {c}: {why}")
         for f in T.failures[:5]:
             print(f"        ✗ {f['stage']} {f['case']}: {f['detail']}")
+        V.print_never_ran(outcomes)
         print_bounds(bounds)
         print("=" * 68)
         print(f"  RESULT: {p_all}/{t_all} — {status}"
               + (f"   ({na_all} not applicable to this API)" if na_all else ""))
         print("  Byte-exact against NIST ACVP. Not a side-channel review.")
         print("=" * 68)
-    return {"verified": verified, "status": status, "passed": p_all, "total": t_all,
+    return {"verified": verified, "status": status, "outcomes": outcomes,
+            "passed": p_all, "total": t_all,
             "detail": T.detail, "not_applicable": {k: list(x) for k, x in T.na.items()},
             "not_applicable_total": na_all, "via": via, "abi": v.abi,
             "failures": T.failures, "library": v.path, "vectors": source,

@@ -500,8 +500,7 @@ def pqverify_audit_mceliece(so_path, param_set="mceliece348864", symbols=None,
             print(f"  n/a   ct:keyGen   {ct_res['not_applicable']['keyGen'][:60]}...")
         for f in T.failures[:5]:
             print(f"        ✗ {f['stage']} {f['case']}: {f['detail']}")
-        for s in sorted(s for s, o in outcomes.items() if o == V.NOT_RUN):
-            print(f"  FAIL  {s:8s} not run: no case reached it, so it was not checked")
+        V.print_never_ran(outcomes)
         print("=" * 68)
         print(f"  RESULT: {p_all}/{t_all} — {status}"
               + (f"   ({na_all} not applicable)" if na_all else ""))

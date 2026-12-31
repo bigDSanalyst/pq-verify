@@ -270,7 +270,11 @@ def test_dsa_pre_hash_round_trip_without_a_nist_key_pair_was_not_run(tmp_path):
     ({"a": (2, 2)}, {"a": "cannot_check"}, "stage a is cannot_check at 2/2"),
     ({"a": (2, 2)}, {"a": "pass", "b": "pass"},
      "stage b is pass and not among the stages reported"),
-], ids=["pass on no case", "cannot_check at full counts", "pass for a stage not reported"])
+    ({"a": (0, 1), "b": (1, 1)}, {"a": "not_applicable", "b": "pass"},
+     "stage a is not_applicable at 0/1"),
+    ({"a": (0, 1), "b": (1, 1)}, {"a": "not_run", "b": "pass"}, "stage a is not_run at 0/1"),
+], ids=["pass on no case", "cannot_check at full counts", "pass for a stage not reported",
+        "a failing stage said not to apply", "a failing stage said not to have run"])
 def test_finalize_refuses_a_report_that_disagrees_with_its_outcomes(stages, outcomes, why):
     from pq_verify import verdict as V
     p = sum(c[0] for c in stages.values())
@@ -281,6 +285,26 @@ def test_finalize_refuses_a_report_that_disagrees_with_its_outcomes(stages, outc
     assert (out["status"], out["verified"]) == ("CANNOT VERIFY", False), out["findings"]
     assert why in out["findings"][-1], out["findings"]
     assert out["finding_rules"][-1] == "PQV000"
+
+
+@pytest.mark.parametrize("stages, outcomes", [
+    ({"a": (2, 2), "b": (0, 0)}, {"a": "pass", "b": "not_run"}),
+    ({"a": (2, 2), "not_run:b": (0, 1)}, {"a": "pass", "not_run:b": "not_run"}),
+    ({"a": (2, 2), "b": (0, 1)}, {"a": "pass", "b": "cannot_check"}),
+    ({"a": (2, 2)}, {"a": "pass", "b": "not_run", "c": "not_applicable"}),
+], ids=["no case", "no NIST vector", "could not be checked", "not among the stages"])
+def test_finalize_takes_each_way_an_audit_says_a_stage_did_not_run(stages, outcomes):
+    """The control: none of these is a disagreement. CANNOT VERIFY, and the
+    findings are the ones the report came with."""
+    from pq_verify import verdict as V
+    doc = {"stages": {s: {"passed": c[0], "total": c[1]} for s, c in stages.items()},
+           "findings": ["cannot verify: b"], "finding_rules": ["PQV000"],
+           "finding_keys": ["b"], "summary": {
+               "checks_passed": sum(c[0] for c in stages.values()),
+               "checks_total": sum(c[1] for c in stages.values()), "findings": 1}}
+    out = V.finalize(doc, outcomes)
+    assert (out["status"], out["verified"]) == ("CANNOT VERIFY", False)
+    assert out["findings"] == ["cannot verify: b"], out["findings"]
 
 
 def _mce(so, ps, **kw):

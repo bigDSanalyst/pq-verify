@@ -31,6 +31,35 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **`--audit-kem`, `--audit-dsa` and `--audit-slhdsa` take their verdict from
+  each stage's outcome** (`pq_verify/verdict.py`), as `--audit-mceliece` has
+  since 2.21.0.
+  - **What could have gone unseen.** These audits compared how many checks
+    passed with how many ran. A NIST stage that no vector reached already
+    failed the audit. An edge-case stage, the accumulated vectors or a
+    constant-time operation that never ran would have been in neither number,
+    and the audit `VERIFIED`, exit 0, without it. Nothing in the code loses a
+    stage. Each audit now names the stages it requires, and one that never
+    ran makes it `CANNOT VERIFY`, exit 1, with a `PQV000` finding that names
+    the stage.
+  - **The reports** have a new field, `outcomes`: each stage's outcome. They
+    no longer repeat the status their audit gave. They take the outcomes, and
+    check their counts, their findings and that status against them; a
+    disagreement is a pq-verify defect, and `CANNOT VERIFY`.
+  - **The rule** also refuses a stage that has cases and is said not to apply
+    or not to have run. A failing stage said not to apply was `VERIFIED`.
+    `pq_verify.coverage.status`, the rule these audits used, is gone.
+  - **Classic McEliece's `scope`** said that every case had run, beside
+    `CANNOT VERIFY`, when a stage the audit requires had not. It now counts
+    that stage as not run, as ML-DSA's and SLH-DSA's do.
+  - **Tests.** `tests/test_verdict_routes.py` takes away the result of every
+    stage of the three audits in turn, through the command line, and every
+    case of each edge stage. It plants each way a report can disagree with
+    its audit.
+  - **Still to move:** the other reports. The five library audits among them
+    (`--audit-fndsa`, `--audit-hqc`, `--audit-hbs`, `--audit-harness`,
+    `--audit-contained`) would still be `VERIFIED` without a stage they had
+    lost ([LIMITS.md](LIMITS.md#verdicts)).
 - **v2.24.0 has its own Zenodo deposit**,
   [10.5281/zenodo.25281379](https://doi.org/10.5281/zenodo.25281379).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
