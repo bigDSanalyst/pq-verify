@@ -22,7 +22,7 @@ import pathlib
 import re
 
 from . import coverage as _coverage
-from .verdict import NOT_RUN as _NOT_RUN, finalize
+from .verdict import NOT_RUN as _NOT_RUN, finalize, never_ran as _never_ran
 
 SARIF_VERSION = "2.1.0"
 SARIF_SCHEMA = ("https://raw.githubusercontent.com/oasis-tcs/sarif-spec/"
@@ -471,8 +471,37 @@ def to_json_response(result):
 
 def _not_run_stages(result):
     """_scope's not_run arguments for the stages no vector reached."""
-    n = sum(1 for k in (result.get("detail") or {}) if k.startswith(_coverage.NOT_RUN))
+    outcomes = result.get("outcomes")
+    n = (list(outcomes.values()).count(_NOT_RUN) if isinstance(outcomes, dict) else 0)
     return {"not_run": n, "not_run_why": "stage(s) no vector reached"} if n else {}
+
+
+def _finalize_audit(doc, result, scheme, findings=False):
+    """An audit's report, given its verdict: the last thing its builder does,
+    with every stage, count and finding in place.
+
+    The status and `verified` come from the outcome of each stage, which the
+    audit's result carries, through pq_verify.verdict.finalize; the result's
+    own status is not taken, only held to the same answer. A result without
+    outcomes, with one that is not an outcome, or with another status than
+    its outcomes give is a pq-verify defect: CANNOT VERIFY, saying which.
+    `findings`: there are findings outside the stages. Every audit's builder
+    in tests/test_pqverify.py's _FINALIZED ends here."""
+    def add(key, text):
+        add_finding(doc["findings"], doc["finding_rules"], doc["finding_keys"], "PQV000",
+                    key, f"cannot verify: {text}")
+        doc["summary"]["findings"] = len(doc["findings"])
+    outcomes = result.get("outcomes")
+    if not isinstance(outcomes, dict):
+        add("outcomes:missing", "the audit's result carries no stage outcomes")
+        return finalize(doc, {}, findings, said=result)
+    for s in _never_ran(outcomes):
+        add(f"not_run:{s}", f"{scheme}: stage {s} was not run, so it was not checked")
+    try:
+        return finalize(doc, outcomes, findings, said=result)
+    except ValueError as exc:            # an outcome that is not one
+        add("outcomes:invalid", str(exc))
+        return finalize(doc, {}, findings, said=result)
 
 
 def _scope(checked, not_applicable=0, not_run=0, na_why=None,
@@ -524,9 +553,10 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
     doc = _envelope("pq-verify/kem-audit-result", artifact)
     doc["parameter_set"] = param_set
     doc["library"] = library or (result or {}).get("library")
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
+    doc["status"], doc["verified"] = "CANNOT VERIFY", False
     if result is None:
-        doc["status"] = "CANNOT VERIFY"
-        doc["verified"] = False
         doc["summary"] = {"checks_passed": 0, "checks_total": 0, "findings": 1}
         doc["stages"] = {}
         doc["symbols"] = {}
@@ -534,16 +564,10 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
             reason or "the library exposes no derandomised keygen/encaps entry "
                      "points, so NIST's seeded vectors cannot be driven "
                      "through it")], ["PQV000"], ["cannot-verify"])
-        return doc
-    p, t = result.get("passed", 0), result.get("total", 0)
-    # The audit's own status: CANNOT VERIFY when every failure is a check that
-    # could not run (pq_verify.coverage.status), not FINDINGS PRESENT.
-    doc["status"] = result.get("status") or ("VERIFIED" if result.get("verified") else (
-        "FINDINGS PRESENT" if t else "CANNOT VERIFY"))
-    doc["verified"] = bool(result.get("verified"))
+        return finalize(doc, {})
     doc["symbols"] = result.get("symbols", {})
-    doc["summary"] = {"checks_passed": p, "checks_total": t,
-                      "findings": 0 if p == t else 1}
+    doc["summary"] = {"checks_passed": result.get("passed", 0),
+                      "checks_total": result.get("total", 0), "findings": 0}
     if result.get("accumulated"):
         doc["accumulated"] = result["accumulated"]
     if result.get("constant_time"):
@@ -669,7 +693,7 @@ def to_json_kem(result, artifact=None, param_set=None, library=None,
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
         findings, finding_rules, finding_keys)
     doc["summary"]["findings"] = len(findings)
-    return doc
+    return _finalize_audit(doc, result, "ML-KEM")
 
 
 def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None):
@@ -683,6 +707,8 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
     doc = _envelope("pq-verify/dsa-audit-result", artifact)
     doc["parameter_set"] = param_set
     doc["library"] = library or (result or {}).get("library")
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
     if result is None:
         doc.update(status="CANNOT VERIFY", verified=False, stages={}, symbols={},
                    not_applicable={},
@@ -690,11 +716,9 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
                    findings=["cannot verify: " + (
                        reason or "no ML-DSA entry point could be bound unambiguously")],
                    finding_rules=["PQV000"], finding_keys=["cannot-verify"])
-        return doc
+        return finalize(doc, {})
+    doc["verified"], doc["status"] = False, "CANNOT VERIFY"
     p, t = result.get("passed", 0), result.get("total", 0)
-    doc["verified"] = bool(result.get("verified"))
-    doc["status"] = result.get("status") or ("VERIFIED" if doc["verified"] else (
-        "FINDINGS PRESENT" if t else "CANNOT VERIFY"))
     ct = result.get("constant_time")
     if ct:
         doc["constant_time"] = ct
@@ -809,7 +833,9 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
     doc["scope"] = _scope(t, result.get("not_applicable_total", 0),
                           na_why="the library exports no entry point for them",
                           **_not_run_stages(result))
-    return doc
+    # The randomness checks are outside the stages: a finding there is one,
+    # whatever the stages say.
+    return _finalize_audit(doc, result, "ML-DSA", findings=bool(rng))
 
 
 def to_json_hbs(result):
@@ -952,6 +978,8 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
     doc["standard"] = "FIPS 205"
     doc["parameter_set"] = param_set
     doc["library"] = library or (result or {}).get("library")
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
     if result is None:
         doc.update(status="CANNOT VERIFY", verified=False, stages={}, symbols={},
                    not_applicable={},
@@ -959,11 +987,9 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
                    findings=["cannot verify: " + (
                        reason or "no SLH-DSA entry point could be bound unambiguously")],
                    finding_rules=["PQV000"], finding_keys=["cannot-verify"])
-        return doc
+        return finalize(doc, {})
+    doc["verified"], doc["status"] = False, "CANNOT VERIFY"
     p, t = result.get("passed", 0), result.get("total", 0)
-    doc["verified"] = bool(result.get("verified"))
-    doc["status"] = result.get("status") or ("VERIFIED" if doc["verified"] else (
-        "FINDINGS PRESENT" if t else "CANNOT VERIFY"))
     doc["calling_convention"] = result.get("abi")
     doc["symbols"] = result.get("symbols", {})
     doc["vectors"] = result.get("vectors")
@@ -999,7 +1025,7 @@ def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, re
                       "findings": len(findings)}
     doc["scope"] = _scope(t, result.get("not_applicable_total", 0),
                           na_why="the API cannot express them", **_not_run_stages(result))
-    return doc
+    return _finalize_audit(doc, result, "SLH-DSA")
 
 
 _MCELIECE_STANDARD = "Classic McEliece round 4 (not a FIPS standard)"
@@ -1036,9 +1062,8 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
     doc["standard"] = _MCELIECE_STANDARD
     doc["parameter_set"] = param_set
     doc["library"] = library or (result or {}).get("library")
-    # The verdict is set last, by pq_verify.verdict.finalize, from the
-    # stages' outcomes the audit reports; these are placeholders that keep
-    # the fields' order.
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
     doc["status"], doc["verified"] = "CANNOT VERIFY", False
     if result is None:
         doc.update(stages={}, symbols={}, not_applicable={},
@@ -1088,18 +1113,6 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
             add_finding(findings, finding_rules, finding_keys, "PQV016", f"stage:{k}",
                         f"Classic McEliece: stage {k}: {v[0]}/{v[1]}{where}")
-    outcomes = result.get("outcomes")
-    if not isinstance(outcomes, dict):
-        # A result without its stages' outcomes cannot be judged: it is not
-        # read as a pass.
-        add_finding(findings, finding_rules, finding_keys, "PQV000", "outcomes:missing",
-                    "cannot verify: the audit's result carries no stage outcomes")
-        outcomes = {}
-    for s in sorted(s for s, o in outcomes.items()
-                    if o == _NOT_RUN and s not in (result.get("detail") or {})):
-        add_finding(findings, finding_rules, finding_keys, "PQV000", f"not_run:{s}",
-                    f"cannot verify: Classic McEliece: stage {s} was not run, "
-                    f"so it was not checked")
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
         findings, finding_rules, finding_keys)
@@ -1107,14 +1120,9 @@ def to_json_mceliece_audit(result, artifact=None, param_set=None, library=None,
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
     doc["scope"] = _scope(t, result.get("not_applicable_total", 0),
-                          na_why="the parameter set or API has no such case")
-    try:
-        return finalize(doc, outcomes)
-    except ValueError as exc:            # an outcome that is not one
-        add_finding(doc["findings"], doc["finding_rules"], doc["finding_keys"], "PQV000",
-                    "outcomes:invalid", f"cannot verify: {exc}")
-        doc["summary"]["findings"] = len(doc["findings"])
-        return finalize(doc, {})
+                          na_why="the parameter set or API has no such case",
+                          **_not_run_stages(result))
+    return _finalize_audit(doc, result, "Classic McEliece")
 
 
 _HQC_STANDARD = "HQC code layer (selected by NIST; standard not final)"

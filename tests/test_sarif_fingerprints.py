@@ -28,6 +28,7 @@ import pytest
 
 from pq_verify import report
 from pq_verify import source_audit as sa
+from tests.audit_results import as_audited
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 FP = report.FINGERPRINT_KEY
@@ -270,11 +271,8 @@ def test_to_sarif_refuses_locations_that_do_not_match_the_findings():
 # -- what each report keys its findings by ------------------------------------
 
 def _kem(detail, **extra):
-    return report.to_json_kem(
-        dict({"verified": False, "status": "FINDINGS PRESENT",
-              "passed": sum(v[0] for v in detail.values()),
-              "total": sum(v[1] for v in detail.values()), "detail": detail}, **extra),
-        param_set="ML-KEM-768", library="build/libmlkem.so")
+    return report.to_json_kem(as_audited(detail, **extra),
+                              param_set="ML-KEM-768", library="build/libmlkem.so")
 
 
 def test_kem_report_keys_each_failing_stage():
@@ -312,8 +310,7 @@ def test_dsa_report_keys_each_signature_verification_stage():
     """sigVerPure, sigVerPreHash and sigVerInternal failing: three PQV008
     findings. Under v1 all three were "<library>:PQV008"."""
     stages = {"sigVerPure": (14, 15), "sigVerPreHash": (14, 15), "sigVerInternal": (14, 15)}
-    doc = report.to_json_dsa({"verified": False, "status": "FINDINGS PRESENT",
-                              "passed": 42, "total": 45, "detail": stages},
+    doc = report.to_json_dsa(as_audited(stages),
                              param_set="ML-DSA-65", library="build/libmldsa.so")
     assert doc["finding_rules"] == ["PQV008"] * 3
     assert doc["finding_keys"] == [f"stage:{s}" for s in stages]
@@ -322,9 +319,8 @@ def test_dsa_report_keys_each_signature_verification_stage():
 
 def test_dsa_randomness_is_keyed_by_the_operation_not_the_byte_count():
     def doc(text, **extra):
-        return report.to_json_dsa(dict({"verified": False, "status": "FINDINGS PRESENT",
-                                        "passed": 0, "total": 0, "detail": {},
-                                        "rng": [text]}, **extra), param_set="ML-DSA-65")
+        return report.to_json_dsa(as_audited({}, findings=True, rng=[text], **extra),
+                                  param_set="ML-DSA-65")
     recorded = doc("keypair: drew 33 random byte(s), FIPS 204 calls for 32",
                    rng_keys=["keypair"])
     read = doc("keypair: drew 40 random byte(s), FIPS 204 calls for 32")

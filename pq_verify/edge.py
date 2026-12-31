@@ -322,12 +322,24 @@ def _run_kem_case(backend, kind, args, expected):
     raise ValueError(kind)
 
 
+def _run_result(stages, failures, na):
+    """What run_kem and run_dsa return: `stages`, {stage: [passed, total]}, of
+    the stages a case reached; `not_applicable`, how many cases the backend
+    cannot express; and `stages_not_applicable`, the stages none of whose
+    cases it can. A stage in neither list was not run: the audits require it
+    (pq_verify.verdict), so it cannot vanish and leave a pass."""
+    return {"stages": {s: v for s, v in stages.items() if v[1]}, "failures": failures,
+            "not_applicable": sum(na.values()),
+            "stages_not_applicable": sorted(s for s, n in na.items()
+                                            if n and not stages[s][1])}
+
+
 def run_kem(backend, param_set, max_failures=20):
     stages = {s: [0, 0] for s in KEM_STAGES}
-    failures, na = [], 0
+    failures, na = [], dict.fromkeys(KEM_STAGES, 0)
     for stage, cid, flags, kind, args, expected in kem_cases(param_set):
         if not _kem_lengths_ok(backend, kind, args, param_set):
-            na += 1
+            na[stage] += 1
             continue
         ok, why = _run_kem_case(backend, kind, args, expected)
         stages[stage][1] += 1
@@ -335,8 +347,7 @@ def run_kem(backend, param_set, max_failures=20):
         if not ok and len(failures) < max_failures:
             failures.append({"stage": stage, "case": cid, "flags": list(flags),
                              "detail": why})
-    stages = {k: v for k, v in stages.items() if v[1]}
-    return {"stages": stages, "failures": failures, "not_applicable": na}
+    return _run_result(stages, failures, na)
 
 
 # ─────────────────────────────── ML-DSA ───────────────────────────────
@@ -403,8 +414,7 @@ class ReferenceDSA:
 
 def run_dsa(backend, param_set, max_failures=20):
     stages = {s: [0, 0] for s in DSA_STAGES}
-    failures = []
-    na = 0
+    failures, na = [], dict.fromkeys(DSA_STAGES, 0)
     for stage, cid, flags, kind, args, expected in dsa_cases(param_set):
         try:
             if kind == "verify":
@@ -424,7 +434,7 @@ def run_dsa(backend, param_set, max_failures=20):
         except NotImplementedError:
             # The backend cannot express this case (a fixed-size argument, a
             # mode it lacks). Counted, never scored as a pass.
-            na += 1
+            na[stage] += 1
             continue
         except Exception as e:
             if kind == "verify":
@@ -437,8 +447,7 @@ def run_dsa(backend, param_set, max_failures=20):
         if not ok and len(failures) < max_failures:
             failures.append({"stage": stage, "case": cid, "flags": list(flags),
                              "detail": why})
-    stages = {k: v for k, v in stages.items() if v[1]}
-    return {"stages": stages, "failures": failures, "not_applicable": na}
+    return _run_result(stages, failures, na)
 
 
 # ─────────────────────────────── entry point ───────────────────────────────
@@ -464,6 +473,8 @@ def pqverify_edge(param_sets=None, verbose=True):
         except ImportError as e:
             missing.append(str(e).split("'")[1] if "'" in str(e) else str(e))
             continue
+        # for the audits' verdict; --edge's report carries the count alone
+        results[ps].pop("stages_not_applicable", None)
         for f in results[ps]["failures"]:
             d = known_defect(results[ps]["reference"], ps, f)
             if d:

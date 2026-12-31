@@ -7553,13 +7553,29 @@ def pqverify_audit_kem(so_path, param_set='ML-KEM-768', keypair=None, encaps=Non
         tally['decapsSkipped'] = (0, no_dk)
     p_all = sum(p for p, _ in tally.values())
     t_all = sum(t for _, t in tally.values())
-    verified = p_all == t_all and t_all > 0
+    # Each stage's outcome, and the verdict from them alone (pq_verify.verdict).
+    # The stages this audit requires are named, so one that never ran is not
+    # run, not absent: NIST's above, as not_run:<stage>; and, where they were
+    # asked for, the edge cases, the accumulated vectors and constant time's
+    # operations.
+    from . import verdict as _V
+    required = []
+    if edge_res is not None:
+        from .edge import KEM_STAGES
+        required += KEM_STAGES
+    if accumulated:
+        required.append('accumulated')
+    if constant_time and 'ct:unavailable' not in tally:
+        required += ['ct:' + op for op in _ct.OPS]
     # Failures that are checks which could not run, not findings: vectors
     # that could not be run, constant time unavailable, an operation whose
     # run under memcheck failed (ct_res['failed']).
-    _cannot = {'decapsSkipped', 'ct:unavailable'} | {
-        'ct:' + op for op in ((ct_res or {}).get('failed') or {})}
-    status = _cov.status(verified, tally, _cannot)
+    outcomes = _V.stage_outcomes(
+        tally, required=required,
+        cannot={'decapsSkipped', 'ct:unavailable'} | {
+            'ct:' + op for op in ((ct_res or {}).get('failed') or {})},
+        not_applicable=(edge_res or {}).get('stages_not_applicable', ()))
+    status, verified = _V.verdict(outcomes)
     if verbose:
         for stage in ('keyGen', 'encaps', 'decaps'):
             if stage in tally:
@@ -7632,6 +7648,7 @@ def pqverify_audit_kem(so_path, param_set='ML-KEM-768', keypair=None, encaps=Non
             _rn = _ct.reachability_note(ct_res)
             if _rn:
                 print(f"        {_rn}")
+        _V.print_never_ran(outcomes)
         print_bounds(bounds)
         print("=" * 68)
         print(f"  RESULT: {p_all}/{t_all} \u2014 {status}")
@@ -7644,8 +7661,8 @@ def pqverify_audit_kem(so_path, param_set='ML-KEM-768', keypair=None, encaps=Non
              "Constant-time: branches and addresses only, not timing or power.")
             if constant_time else "It is not a side-channel review."))
         print("=" * 68)
-    return {'verified': verified, 'status': status, 'passed': p_all,
-            'total': t_all, 'detail': tally, 'library': so_path,
+    return {'verified': verified, 'status': status, 'outcomes': outcomes,
+            'passed': p_all, 'total': t_all, 'detail': tally, 'library': so_path,
             'keycheck': keycheck, 'edge': edge_res, 'accumulated': acc_res,
             'constant_time': ct_res, 'bounds': bounds, 'decaps_not_run': no_dk,
             'vectors': _vector_label(_local, 'ML-KEM-keyGen-FIPS203', 'ML-KEM-encapDecap-FIPS203'),

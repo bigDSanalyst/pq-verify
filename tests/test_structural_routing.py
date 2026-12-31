@@ -19,6 +19,7 @@ import pytest
 
 from pq_verify import report
 from pq_verify import verdict as V
+from tests.audit_results import as_audited
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -246,10 +247,9 @@ def _rule_of(doc, prefix):
 
 def test_kem_constant_time_that_could_not_run_is_pqv015():
     d = report.to_json_kem(
-        {"verified": False, "status": "CANNOT VERIFY", "passed": 60, "total": 61,
-         "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
-                    "ct:unavailable": (0, 1)},
-         "constant_time": {"unavailable": "valgrind is not installed"}},
+        as_audited({"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+                    "ct:unavailable": (0, 1)}, cannot={"ct:unavailable"},
+                   constant_time={"unavailable": "valgrind is not installed"}),
         param_set="ML-KEM-768")
     assert _rule_of(d, "constant time: requested but could not run") == "PQV015"
 
@@ -258,18 +258,16 @@ def test_mldsa_constant_time_cannot_verify_is_pqv015():
     why = ("the library does not carry pq-verify's constant-time shim: ML-DSA's "
            "rejection loop branches on secret-derived values by design")
     d = report.to_json_dsa(
-        {"verified": False, "status": "CANNOT VERIFY", "passed": 1, "total": 2,
-         "detail": {"keyGen": (1, 1), "ct:cannot-verify": (0, 1)},
-         "constant_time": {"cannot_verify": why}},
+        as_audited({"keyGen": (1, 1), "ct:cannot-verify": (0, 1)},
+                   cannot={"ct:cannot-verify"}, constant_time={"cannot_verify": why}),
         param_set="ML-DSA-65")
     assert _rule_of(d, "ML-DSA: constant time: cannot verify") == "PQV015"
 
 
 def test_mldsa_constant_time_requested_but_not_run_is_pqv015():
     d = report.to_json_dsa(
-        {"verified": False, "status": "CANNOT VERIFY", "passed": 1, "total": 2,
-         "detail": {"keyGen": (1, 1), "ct:unavailable": (0, 1)},
-         "constant_time": {"unavailable": "valgrind is not installed"}},
+        as_audited({"keyGen": (1, 1), "ct:unavailable": (0, 1)}, cannot={"ct:unavailable"},
+                   constant_time={"unavailable": "valgrind is not installed"}),
         param_set="ML-DSA-65")
     assert _rule_of(d, "ML-DSA: constant time: requested but could not run") == "PQV015"
 

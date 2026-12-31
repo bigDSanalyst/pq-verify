@@ -29,6 +29,7 @@ from pq_verify.report import (RULES, finding_triples, to_json_fndsa_audit,
                               to_json_harness_audit, to_json_hqc_audit, to_json_kem,
                               to_json_mceliece_audit, to_json_slhdsa_audit, to_sarif)
 from pq_verify.verdict import CANNOT_CHECK, FAIL, NOT_RUN, PASS
+from tests.audit_results import as_audited
 
 ROOT = Path(__file__).resolve().parent.parent
 BUILDERS = ("to_json_kem", "to_json_fndsa_audit", "to_json_slhdsa_audit",
@@ -54,8 +55,8 @@ _BOUNDS = {"calls": 10, "outside_total": 1,
                         "where": "after"}]}
 
 
-def kem(detail, **extra):
-    result = dict(_totals(detail), verified=False, detail=detail, symbols={}, keycheck={})
+def kem(detail, cannot=(), **extra):
+    result = as_audited(detail, cannot, symbols={}, keycheck={})
     result.update(extra)
     return to_json_kem(result, param_set="ML-KEM-768", library="build/libkem.so")
 
@@ -67,8 +68,7 @@ def fndsa(detail, **extra):
 
 
 def slhdsa(detail, **extra):
-    return to_json_slhdsa_audit(dict(_totals(detail), verified=False, detail=detail,
-                                     **extra),
+    return to_json_slhdsa_audit(as_audited(detail, **extra),
                                 param_set="SLH-DSA-SHA2-128f", library="build/libslh.so")
 
 
@@ -110,7 +110,8 @@ CASES = [
     ("to_json_kem", "stage not run", lambda: kem({"not_run:encaps": (0, 1)}),
      ("PQV000", "not_run:encaps")),
     ("to_json_kem", "constant time unavailable",
-     lambda: kem({"ct:encaps": (0, 1)}, constant_time={"unavailable": "no valgrind"}),
+     lambda: kem({"ct:encaps": (0, 1)}, cannot={"ct:encaps"},
+                 constant_time={"unavailable": "no valgrind"}),
      ("PQV015", "ct:encaps:unavailable")),
     ("to_json_kem", "memcheck leak",
      lambda: kem({"ct:encaps": (0, 1)}, constant_time={

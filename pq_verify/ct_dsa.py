@@ -629,6 +629,9 @@ def _search(exe, base, seed, P, policy, work, cap, timeout, batch=128):
     return msgs, calls, broke
 
 
+OPS = ("keyGen", "sign")          # the stages of a run that finished
+
+
 def run_dsa(lib, param_set, keypair, sign, search=2048, timeout=1800):
     """ML-DSA key generation and signing under memcheck, judged by the site
     table. -> {'stages': {op: (p, 1)}, 'leaks', 'findings', 'calls',
@@ -717,8 +720,8 @@ def run_dsa(lib, param_set, keypair, sign, search=2048, timeout=1800):
         def leaks(found):
             return [{"kind": KINDS[kd], "function": fn, "count": n}
                     for (kd, fn), n in sorted(found.items())]
-        return {"stages": {"keyGen": (int(not kleaks and not kfind), 1),
-                           "sign": (int(not sleaks and not sfind), 1)},
+        clean = {"keyGen": not kleaks and not kfind, "sign": not sleaks and not sfind}
+        return {"stages": {op: (int(clean[op]), 1) for op in OPS},
                 "leaks": {"keyGen": leaks(kleaks), "sign": leaks(sleaks)},
                 "findings": {"keyGen": kfind, "sign": sfind},
                 "calls": calls,

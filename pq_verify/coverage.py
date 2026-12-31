@@ -15,7 +15,8 @@ library that was never asked it.
 
 A run whose only failures are of that kind, or of another check that could
 not run (constant time requested and unavailable, a vector that could not be
-run), is CANNOT VERIFY, not FINDINGS PRESENT: nothing was found.
+run), is CANNOT VERIFY, not FINDINGS PRESENT: nothing was found. That is
+pq_verify.verdict's rule, which reads "not_run:<stage>" as not run.
 
 The ACVP suites check pq-verify's own references, not a library, against the
 vectors a run reads. A group the bundle has and that source lacks is listed,
@@ -53,22 +54,6 @@ def require(tally, expected, not_applicable=()):
     for s in gone:
         tally[NOT_RUN + s] = (0, 1)
     return gone
-
-
-def status(verified, tally, cannot=(), findings=False):
-    """The run's status. VERIFIED when it verified. CANNOT VERIFY when nothing
-    was checked, or when every failing stage is one that could not be
-    checked: a stage no vector reached, or one named in `cannot`. Otherwise
-    FINDINGS PRESENT; `findings` says there are findings outside the tally
-    (the ML-DSA audit's randomness checks), which always count."""
-    if verified:
-        return "VERIFIED"
-    if findings:
-        return "FINDINGS PRESENT"
-    failing = [s for s, (p, t) in tally.items() if p < t]
-    if all(s.startswith(NOT_RUN) or s in cannot for s in failing):
-        return "CANNOT VERIFY"
-    return "FINDINGS PRESENT"
 
 
 def finding(stage):

@@ -940,8 +940,7 @@ def _print_constant_time(ct):
           f"judged outside Valgrind, {c['memcheck_calls']} under memcheck "
           f"({c['memcheck_attempts']} attempts, hint-weight rejection "
           f"{'exercised' if c['hint_rejections'] else 'NOT exercised'})")
-    for op in ('keyGen', 'sign'):
-        p, t = ct['stages'][op]
+    for op, (p, t) in ct['stages'].items():
         print(f"  {'PASS' if p == t else 'FAIL'}  ct:{op:12s} {p}/{t}   no secret-dependent branch "
               f"or address beyond what the library declared public")
         for lk in ct['leaks'][op][:3]:
@@ -1042,13 +1041,29 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
     p_all = sum(p for p, _ in tally.values())
     t_all = sum(t for _, t in tally.values())
     na_all = sum(c for c, _ in na.values()) + (edge_res or {}).get('not_applicable', 0)
-    verified = p_all == t_all and t_all > 0 and not v.rng_findings
-    # An unhooked library is CANNOT VERIFY for constant time, as is a run
-    # whose constant time could not start or whose vectors left a stage
-    # unreached; when nothing else fails, that is the result, not FINDINGS
-    # PRESENT.
-    status = coverage.status(verified, tally, {'ct:cannot-verify', 'ct:unavailable'},
-                             findings=bool(v.rng_findings))
+    # Each stage's outcome, and the verdict from them alone (pq_verify.verdict),
+    # with the randomness findings, which are outside the stages. The stages
+    # this audit requires are named, so one that never ran is not run, not
+    # absent: NIST's above, as not_run:<stage>; and, where they were asked
+    # for, the edge cases, the accumulated vectors and constant time's
+    # operations. An unhooked library is CANNOT VERIFY for constant time, as
+    # is a run whose constant time could not start or whose vectors left a
+    # stage unreached; when nothing else fails, that is the result, not
+    # FINDINGS PRESENT.
+    from . import verdict as V
+    cannot = {'ct:cannot-verify', 'ct:unavailable'}
+    required, no_case = [], set(na)
+    if edge_res is not None:
+        required += ['edge:' + s for s in EDGE_STAGES]
+        no_case |= {'edge:' + s for s in edge_res.get('stages_not_applicable', ())}
+    if accumulated:
+        required.append('accumulated')
+    if constant_time and not cannot & set(tally):
+        from .ct_dsa import OPS
+        required += ['ct:' + op for op in OPS]
+    outcomes = V.stage_outcomes(tally, required=required, cannot=cannot,
+                                not_applicable=no_case)
+    status, verified = V.verdict(outcomes, findings=bool(v.rng_findings))
     if verbose:
         for s in STAGES:
             if coverage.NOT_RUN + s in tally:
@@ -1089,6 +1104,7 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
             print(f"        ✗ randomness: {r}")
         if ct_res is not None:
             _print_constant_time(ct_res)
+        V.print_never_ran(outcomes)
         print_bounds(bounds)
         print("=" * 68)
         print(f"  RESULT: {p_all}/{t_all} — {status}"
@@ -1098,7 +1114,8 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
             "Constant time: branches and addresses only, not timing, power or "
             "intermediate values." if constant_time else "It is not a side-channel review."))
         print("=" * 68)
-    return {'verified': verified, 'status': status, 'passed': p_all, 'total': t_all,
+    return {'verified': verified, 'status': status, 'outcomes': outcomes,
+            'passed': p_all, 'total': t_all,
             'detail': tally, 'not_applicable': {k: list(x) for k, x in na.items()},
             'not_applicable_total': na_all, 'via': via, 'abi': v.abi,
             'harness': v.has('rng'), 'failures': failures,

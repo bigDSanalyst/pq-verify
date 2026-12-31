@@ -19,6 +19,7 @@ from pq_verify import (
     pqverify_leakage,
     pqverify_kat,
 )
+from tests.audit_results import as_audited
 
 
 # ----------------------------------------------------------------------
@@ -925,9 +926,11 @@ def test_kem_audit_binds_the_file_even_when_it_cannot_be_audited(tmp_path):
 def test_kem_audit_report_shape():
     res = {"verified": False, "passed": 55, "total": 60,
            "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (5, 10)},
+           "outcomes": {"keyGen": "pass", "encaps": "pass", "decaps": "fail"},
            "library": "/x/lib.so", "symbols": {"keypair": "kp"}}
     doc = to_json_kem(res, param_set="ML-KEM-768")
     assert doc["status"] == "FINDINGS PRESENT"
+    assert doc["outcomes"] == {"decaps": "fail", "encaps": "pass", "keyGen": "pass"}
     assert doc["summary"]["checks_passed"] == 55
     assert doc["stages"]["decaps"] == {"passed": 5, "total": 10}
     assert len(doc["findings"]) == 1 and "decaps" in doc["findings"][0]
@@ -3527,13 +3530,13 @@ def _ct_doc(scheme, leaks, policy=(), failed=None):
     could not run). Written by the report function itself, never retyped."""
     from pq_verify import report
     if scheme == "ML-KEM":
-        doc = report.to_json_kem({
-            "verified": False, "status": "FINDINGS PRESENT", "passed": 61, "total": 62,
-            "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
-                       "ct:encaps": (1, 1), "ct:decaps": (0, 1)},
-            "constant_time": {"stages": {"encaps": (1, 1), "decaps": (0, 1)},
-                              "leaks": {"encaps": [], "decaps": list(leaks)},
-                              "failed": dict(failed or {})}}, param_set="ML-KEM-768")
+        doc = report.to_json_kem(as_audited(
+            {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+             "ct:encaps": (1, 1), "ct:decaps": (0, 1)},
+            cannot={f"ct:{op}" for op in failed or {}},
+            constant_time={"stages": {"encaps": (1, 1), "decaps": (0, 1)},
+                           "leaks": {"encaps": [], "decaps": list(leaks)},
+                           "failed": dict(failed or {})}), param_set="ML-KEM-768")
     elif scheme == "Classic McEliece":
         doc = report.to_json_mceliece_audit({
             "verified": False, "passed": 41, "total": 42,
@@ -3553,12 +3556,11 @@ def _ct_doc(scheme, leaks, policy=(), failed=None):
                                              why="not a site the signer takes by design")
                                         for lk in leaks]}}, param_set="FN-DSA-512")
     else:
-        doc = report.to_json_dsa({
-            "verified": False, "status": "FINDINGS PRESENT", "passed": 1, "total": 2,
-            "detail": {"ct:keyGen": (1, 1), "ct:sign": (0, 1)},
-            "constant_time": {"stages": {"keyGen": (1, 1), "sign": (0, 1)},
-                              "leaks": {"keyGen": [], "sign": list(leaks)},
-                              "findings": {"keyGen": [], "sign": list(policy)}}},
+        doc = report.to_json_dsa(as_audited(
+            {"ct:keyGen": (1, 1), "ct:sign": (0, 1)},
+            constant_time={"stages": {"keyGen": (1, 1), "sign": (0, 1)},
+                           "leaks": {"keyGen": [], "sign": list(leaks)},
+                           "findings": {"keyGen": [], "sign": list(policy)}}),
             param_set="ML-DSA-65")
     return doc
 
@@ -3664,12 +3666,10 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     ct = {"stages": {"encaps": (0, 1), "decaps": (0, 1)},
           "leaks": {"encaps": [_ct_leak(fn)], "decaps": [dict(_ct_leak(fn), count=2)]},
           "failed": {}, "tool": "valgrind-3.22.0"}
-    doc = to_json_kem({"verified": False, "status": "FINDINGS PRESENT", "passed": 60,
-                       "total": 954,
-                       "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+    doc = to_json_kem(as_audited({"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
                                   "edgeEk": (0, 892), "ct:encaps": (0, 1),
-                                  "ct:decaps": (0, 1)},
-                       "constant_time": ct}, param_set="ML-KEM-768", library="lib.so")
+                                  "ct:decaps": (0, 1)}, constant_time=ct),
+                      param_set="ML-KEM-768", library="lib.so")
     leaks = [f"stage ct:{op}: secret-dependent behaviour under Valgrind memcheck: "
              f"branch on a secret in {fn}" for op in ("encaps", "decaps")]
     assert [f for f in doc["findings"] if f.startswith("stage ct:")] == leaks
@@ -3714,12 +3714,10 @@ def test_pqv014_in_the_sarif_of_a_planted_branch_leak():
     decaps_fp = by_rule["PQV014"][1]["partialFingerprints"]
     ct_fixed = dict(ct, stages={"encaps": (1, 1), "decaps": (0, 1)},
                     leaks={"encaps": [], "decaps": ct["leaks"]["decaps"]})
-    doc = to_json_kem({"verified": False, "status": "FINDINGS PRESENT", "passed": 61,
-                       "total": 954,
-                       "detail": {"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
+    doc = to_json_kem(as_audited({"keyGen": (25, 25), "encaps": (25, 25), "decaps": (10, 10),
                                   "edgeEk": (0, 892), "ct:encaps": (1, 1),
-                                  "ct:decaps": (0, 1)},
-                       "constant_time": ct_fixed}, param_set="ML-KEM-768", library="lib.so")
+                                  "ct:decaps": (0, 1)}, constant_time=ct_fixed),
+                      param_set="ML-KEM-768", library="lib.so")
     (left,) = [r for r in render()["runs"][0]["results"] if r["ruleId"] == "PQV014"]
     assert left["message"]["text"].startswith("stage ct:decaps:")
     assert left["partialFingerprints"] == decaps_fp
@@ -6427,14 +6425,13 @@ def test_dsa_symbol_resolution_never_guesses():
 
 def test_dsa_report_names_not_applicable_stages_and_first_failures():
     from pq_verify.report import to_json_dsa
-    doc = to_json_dsa({
-        "verified": False, "passed": 10, "total": 11, "abi": "pqcrystals",
-        "harness": True, "detail": {"sigVerPure": (14, 15)},
-        "not_applicable": {"sigGenMu": [30, "no external-mu signing entry point"]},
-        "not_applicable_total": 30, "via": {"sigVerPure": "x_verify"},
-        "failures": [{"stage": "sigVerPure", "tcId": 7,
-                      "detail": "accepted a signature NIST marks invalid"}],
-        "rng": [], "edge": None}, param_set="ML-DSA-65", library="x.so")
+    doc = to_json_dsa(as_audited(
+        {"sigVerPure": (14, 15)}, abi="pqcrystals", harness=True,
+        not_applicable={"sigGenMu": [30, "no external-mu signing entry point"]},
+        not_applicable_total=30, via={"sigVerPure": "x_verify"},
+        failures=[{"stage": "sigVerPure", "tcId": 7,
+                   "detail": "accepted a signature NIST marks invalid"}],
+        rng=[], edge=None), param_set="ML-DSA-65", library="x.so")
     assert doc["status"] == "FINDINGS PRESENT"
     assert doc["not_applicable"]["sigGenMu"]["count"] == 30
     assert doc["stages"]["sigVerPure"]["via"] == "x_verify"
@@ -10365,9 +10362,8 @@ def test_constant_time_requested_but_unavailable_fails_the_audit(monkeypatch):
     monkeypatch.setattr(C, "available", lambda: "valgrind is not installed")
     with pytest.raises(C.Unavailable):
         C.run_kem("x.so", "ML-KEM-512", "a", "b", "c")
-    doc = to_json_kem({"verified": False, "passed": 0, "total": 1,
-                       "detail": {"ct:unavailable": (0, 1)},
-                       "constant_time": {"unavailable": "valgrind is not installed"}},
+    doc = to_json_kem(as_audited({"ct:unavailable": (0, 1)}, cannot={"ct:unavailable"},
+                                 constant_time={"unavailable": "valgrind is not installed"}),
                       param_set="ML-KEM-512")
     assert any("could not run" in f for f in doc["findings"])
     assert "constant_time_checked" not in doc["side_channel"]
@@ -11033,9 +11029,8 @@ def test_dsa_report_states_the_constant_time_scope_when_it_ran():
                                             "function": "mld_poly_chknorm_c", "count": 3}]},
           "findings": {"keyGen": [], "sign": ["message 1 (accepted at its first attempt): x"]},
           "policy": "mldsa-native @ 159509d", "tool": "valgrind-3.22.0"}
-    doc = to_json_dsa({"verified": False, "status": "FINDINGS PRESENT", "passed": 1,
-                       "total": 2, "detail": {"ct:keyGen": (1, 1), "ct:sign": (0, 1)},
-                       "constant_time": ct}, param_set="ML-DSA-65")
+    doc = to_json_dsa(as_audited({"ct:keyGen": (1, 1), "ct:sign": (0, 1)}, constant_time=ct),
+                      param_set="ML-DSA-65")
     seen = doc["side_channel"]["constant_time_checked"]
     assert seen["leak_free"] is False and seen["policy"] == "mldsa-native @ 159509d"
     assert doc["findings"] == [
@@ -12049,6 +12044,7 @@ def test_mceliece_audit_with_a_required_stage_that_never_ran_is_not_verified(tmp
     code, text, doc = _mce_cli(tmp_path, so)
     assert code == 1 and doc["status"] == "CANNOT VERIFY", text
     assert doc["outcomes"]["encaps"] == "not_run"
+    assert (doc["scope"]["complete"], doc["scope"]["not_run"]) == (False, 1)
     assert doc["findings"] == ["cannot verify: Classic McEliece: stage encaps was not "
                                "run, so it was not checked"]
     assert "FAIL  encaps   not run" in text
@@ -15389,31 +15385,6 @@ def test_stage_outcomes_follow_each_audit_s_policy():
     assert V.verdict({"a": "not_applicable"}) == ("CANNOT VERIFY", False)
 
 
-def test_the_verdict_rule_agrees_with_coverage_status():
-    """coverage.status, which the ML-KEM, ML-DSA and SLH-DSA audits still
-    use, takes its caller's `verified`. Wherever that flag is the tally's,
-    the two rules must agree, until those audits move to pq_verify.verdict."""
-    import itertools
-    from pq_verify import coverage, verdict as V
-    names, counts = ("a", "b", "ct:unavailable", "not_run:c"), ((1, 1), (0, 1), (1, 2))
-    checked = 0
-    for k in range(len(names) + 1):
-        for stages in itertools.combinations(names, k):
-            for cs in itertools.product(counts, repeat=k):
-                tally = dict(zip(stages, cs))
-                if tally.get("not_run:c", (0, 1)) != (0, 1):
-                    continue
-                p, t = sum(c[0] for c in cs), sum(c[1] for c in cs)
-                for cannot in (set(), {"ct:unavailable"}):
-                    for findings in (False, True):
-                        old = coverage.status(p == t and t > 0 and not findings, tally,
-                                              cannot, findings)
-                        new = V.verdict(V.stage_outcomes(tally, cannot=cannot), findings)[0]
-                        assert old == new, (tally, cannot, findings)
-                        checked += 1
-    assert checked > 300
-
-
 def test_finalize_refuses_a_report_that_disagrees_with_its_outcomes():
     """A report whose own fields disagree with its outcomes is a pq-verify
     defect: CANNOT VERIFY, with a finding that names the disagreement."""
@@ -15449,10 +15420,22 @@ def test_finalize_refuses_a_report_that_disagrees_with_its_outcomes():
 
 
 # Report builders whose verdict goes through pq_verify.verdict.finalize, each
-# with the tests that inject faults into its route; and those not migrated
-# yet. Every to_json* builder in report.py is in exactly one of the two, so a
-# new builder cannot bypass both.
+# with the tests that inject faults into its route (here, or in
+# tests/test_verdict_routes.py); and those not migrated yet. Every to_json*
+# builder in report.py is in exactly one of the two, so a new builder cannot
+# bypass both.
+_ROUTE_TESTS = (
+    "test_an_audit_that_verifies_reports_the_outcome_of_every_stage",
+    "test_a_required_stage_that_never_ran_is_not_verified",
+    "test_a_check_that_could_not_run_cannot_verify",
+    "test_a_finding_stands_beside_a_check_that_could_not_run",
+    "test_an_audit_that_stopped_cannot_verify",
+    "test_a_report_that_disagrees_with_its_audit_cannot_verify")
 _FINALIZED = {
+    "to_json_kem": _ROUTE_TESTS,
+    "to_json_dsa": _ROUTE_TESTS + (
+        "test_an_ml_dsa_randomness_finding_is_a_finding_whatever_the_stages_say",),
+    "to_json_slhdsa_audit": _ROUTE_TESTS,
     "to_json_mceliece_audit": (
         "test_mceliece_audit_that_could_not_check_constant_time_cannot_verify",
         "test_mceliece_audit_with_a_required_stage_that_never_ran_is_not_verified",
@@ -15461,31 +15444,40 @@ _FINALIZED = {
         "test_a_mceliece_report_that_disagrees_with_its_checks_cannot_verify"),
 }
 _NOT_YET_FINALIZED = {
-    "to_json", "to_json_response", "to_json_kem", "to_json_dsa", "to_json_hbs",
-    "to_json_fndsa", "to_json_fndsa_audit", "to_json_slhdsa_audit", "to_json_mceliece",
-    "to_json_hqc", "to_json_hqc_audit", "to_json_harness_audit",
+    "to_json", "to_json_response", "to_json_hbs", "to_json_fndsa", "to_json_fndsa_audit",
+    "to_json_mceliece", "to_json_hqc", "to_json_hqc_audit", "to_json_harness_audit",
     "to_json_contained_audit", "to_json_hbs_audit", "to_json_source_audit",
     "to_json_acvp", "to_json_hybrid"}
 
 
 def test_every_report_builder_is_finalized_or_listed_as_not_yet():
     """Generated from report.py's source, not kept by hand: each builder
-    either calls finalize() and has route tests, or is listed as not yet
-    migrated. Migrating one moves it between the lists."""
+    either returns, on every path, the report as finalize() left it, and has
+    route tests; or is listed as not yet migrated. Migrating one moves it
+    between the lists. A builder that finalized one path and returned another
+    as it was would be neither."""
     import ast
+    from tests import test_verdict_routes
     src = (pathlib.Path(__file__).resolve().parent.parent / "pq_verify"
            / "report.py").read_text()
-    builders, finalized = set(), set()
-    for fn in ast.parse(src).body:
-        if isinstance(fn, ast.FunctionDef) and fn.name.startswith("to_json"):
-            builders.add(fn.name)
-            if any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "finalize"
-                   for n in ast.walk(fn)):
-                finalized.add(fn.name)
+
+    def finalizes(node, by=("finalize", "_finalize_audit")):
+        return isinstance(node, ast.Call) and getattr(node.func, "id", None) in by
+
+    def returns(fn):
+        return [n.value for n in ast.walk(fn) if isinstance(n, ast.Return)]
+    functions = {fn.name: fn for fn in ast.parse(src).body if isinstance(fn, ast.FunctionDef)}
+    builders = {n for n in functions if n.startswith("to_json")}
+    finalized = {n for n in builders if any(map(finalizes, ast.walk(functions[n])))}
     assert finalized == set(_FINALIZED), finalized ^ set(_FINALIZED)
     assert builders - finalized == _NOT_YET_FINALIZED, (builders - finalized) ^ _NOT_YET_FINALIZED
+    for name in finalized:
+        assert all(map(finalizes, returns(functions[name]))), name
+    ends = returns(functions["_finalize_audit"])
+    assert ends and all(finalizes(r, by=("finalize",)) for r in ends)
     for name, tests in _FINALIZED.items():
-        missing = [t for t in tests if not callable(globals().get(t))]
+        missing = [t for t in tests if not callable(
+            globals().get(t) or getattr(test_verdict_routes, t, None))]
         assert not missing, (name, missing)
 
 

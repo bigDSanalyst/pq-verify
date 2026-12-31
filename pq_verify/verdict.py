@@ -82,6 +82,20 @@ def stage_outcomes(tally, required=(), cannot=(), not_applicable=()):
     return out
 
 
+def never_ran(outcomes):
+    """The required stages that no case reached, sorted. One named
+    "not_run:<stage>" is left out: the audit that found NIST's vectors
+    lacking (pq_verify.coverage) reports it under that name."""
+    return sorted(s for s, o in outcomes.items()
+                  if o == NOT_RUN and not s.startswith(_NOT_RUN_PREFIX))
+
+
+def print_never_ran(outcomes):
+    """An audit's lines for them."""
+    for s in never_ran(outcomes):
+        print(f"  FAIL  {s:8s} not run: no case reached it, so it was not checked")
+
+
 def verdict(outcomes, findings=False):
     """(status, verified) from the stages' outcomes, as the module says."""
     values = list(outcomes.values())
@@ -95,13 +109,19 @@ def verdict(outcomes, findings=False):
     return CANNOT, False
 
 
-def disagreements(doc, outcomes, status):
+def disagreements(doc, outcomes, status, said=None):
     """Where a report's own fields disagree with its outcomes and status:
     a stage's counts against its outcome, a stage without an outcome, the
     summary's counts against the stages', the findings listed against the
     status, and the findings against their rules and, where the report
-    carries them, their keys. Empty when they agree."""
+    carries them, their keys. `said` is the audit's result: the `status` and
+    `verified` it gave, and printed, are held to the same answer. Empty when
+    they agree."""
     out = []
+    for key, given in (("status", status), ("verified", status == VERIFIED)):
+        own = (said or {}).get(key)
+        if own is not None and own != given:
+            out.append(f"the audit's own {key} is {own}, its stages' outcomes give {given}")
     stages = doc.get("stages") or {}
     for stage, v in stages.items():
         o, p, t = outcomes.get(stage), v.get("passed"), v.get("total")
@@ -111,6 +131,10 @@ def disagreements(doc, outcomes, status):
             out.append(f"stage {stage} is a pass at {p}/{t}")
         elif o in (FAIL, CANNOT_CHECK) and not (isinstance(p, int) and isinstance(t, int)
                                                and p < t):
+            out.append(f"stage {stage} is {o} at {p}/{t}")
+        elif t and (o == NOT_APPLICABLE or
+                    o == NOT_RUN and not stage.startswith(_NOT_RUN_PREFIX)):
+            # it has cases, so it did apply and it did run
             out.append(f"stage {stage} is {o} at {p}/{t}")
     for stage, o in outcomes.items():
         if o in (PASS, FAIL) and stage not in stages and stages:
@@ -138,12 +162,13 @@ def disagreements(doc, outcomes, status):
     return out
 
 
-def finalize(doc, outcomes, findings=False):
+def finalize(doc, outcomes, findings=False, said=None):
     """Give the report `doc` its status, `verified` and `outcomes` from the
-    rule. If the report's own fields disagree with the outcomes, it is not
-    verified: CANNOT VERIFY, with a finding naming each disagreement."""
+    rule. If the report's own fields disagree with the outcomes, or the
+    audit's result `said` does, it is not verified: CANNOT VERIFY, with a
+    finding naming each disagreement."""
     status, verified = verdict(outcomes, findings)
-    problems = disagreements(doc, outcomes, status)
+    problems = disagreements(doc, outcomes, status, said)
     if problems:
         status, verified = CANNOT, False
         # PQV000 is spelled out: report.py imports this module, so RULES is

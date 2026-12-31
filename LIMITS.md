@@ -364,9 +364,24 @@ not apply; any fail is `FINDINGS PRESENT`; anything else is `CANNOT VERIFY`.
 A report whose own counts or findings disagree with its stages' outcomes is
 `CANNOT VERIFY`, saying so. The tests check the rule on every combination of
 outcomes over up to five stages. That validates the rule; it does not prove
-that an audit reports each stage's outcome correctly. `--audit-mceliece` is
-the first report to go through it. The rest are listed in the test suite as
-not yet migrated, and each moves when its own fault tests are written.
+that an audit reports each stage's outcome correctly.
+
+`--audit-kem`, `--audit-dsa`, `--audit-slhdsa` and `--audit-mceliece` go
+through it. Each names the stages it requires, so an audit in which one never
+ran is not `VERIFIED`. Three checks count in the verdict only when they find
+something, so the rule cannot tell if one of them did not run: writes outside
+a buffer (the report gives the number of calls checked), what an ML-DSA
+library draws from its random generator, and the secret-division check
+(`PQV013`; an ML-KEM report says why it did not run).
+
+The other library audits, `--audit-fndsa`, `--audit-hqc`, `--audit-hbs`,
+`--audit-harness` and `--audit-contained`, have not moved. They compare how
+many checks passed with how many ran, so one that lost a stage would still
+say `VERIFIED` if the rest passed, and no test yet holds them to more. The
+scan, the source audit, `--verify-response`, `--verify-hybrid` and
+pq-verify's checks of its own references have not moved either. The test
+suite lists every report still to move, and each moves when its own fault
+tests are written.
 
 ## Proofs and tests
 
