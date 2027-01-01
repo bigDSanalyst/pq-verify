@@ -3,7 +3,8 @@
 pq-verify reads the worker's memory map from /proc three times: before the
 library is loaded, when the sealed copy must not be in it; once it is loaded,
 when the copy must be; and when the audit ends, when it must still be.
-artifact.loaded_objects is what the last two showed.
+artifact.loaded_objects is what the last two showed. The last tests hold what
+LIMITS.md says is not in it, for the other library audits too.
 
 Two files with one inode number cannot be had on demand without mounting
 filesystems, so the tests that need them change the numbers in the map's text
@@ -303,3 +304,61 @@ def test_a_worker_that_died_is_not_one_that_hid(tmp_path, monkeypatch):
     r = _contained(so)
     assert r["status"] == "CANNOT VERIFY" and UNCONFIRMED not in r["reason"]
     assert r["reason"].startswith("the worker was killed by SIGKILL: "), r["reason"]
+
+
+# ----------------------------------------------------------------------
+# what is not in artifact.loaded_objects
+# ----------------------------------------------------------------------
+
+def _loaded_objects(tmp_path, route, so):
+    out = tmp_path / "r.json"
+    _, text = _cli(route, so, "ML-KEM-512", "--accumulated", "0", "--json", str(out))
+    doc = json.loads(out.read_text())
+    assert doc["status"] == "VERIFIED", text
+    return _listed(doc["artifact"]["loaded_objects"])
+
+
+@pytest.mark.parametrize("route", ["--audit-kem", "--audit-contained"])
+def test_a_library_unloaded_again_is_not_listed(tmp_path, route):
+    """The list was said to hold every shared object that ran. It is read
+    from the memory map, where a library that was unloaded no longer is:
+    LIMITS.md says so. If an audit ever learns to list one, this fails, and
+    LIMITS.md has to say what is listed instead."""
+    second = _second(tmp_path)
+    for then, listed in (("", True), ("dlclose(h);", False)):
+        so = _kem(tmp_path, f"""
+#include <dlfcn.h>
+#include <stdlib.h>
+__attribute__((constructor)) static void use(void)
+{{
+    void *h = dlopen("{second}", RTLD_NOW);
+    if (!h || ((int (*)(void))dlsym(h, "pqv_second"))() != 7) abort();
+    {then}
+}}
+""")
+        assert (str(second) in _loaded_objects(tmp_path, route, so)) is listed, then
+
+
+@pytest.mark.parametrize("route, listed", [("--audit-kem", False), ("--audit-contained", True)])
+def test_a_library_the_process_had_already_is_not_listed(tmp_path, monkeypatch, route, listed):
+    """README named a libcrypto as its example of what is listed. --audit-kem
+    and its like run in a Python process, which often has the system's
+    libcrypto loaded: a library that uses it is VERIFIED without it in the
+    list. LD_PRELOAD loads the second library into that process as it starts;
+    the contained worker has an environment of its own."""
+    second = _second(tmp_path)
+    so = _kem(tmp_path, _USES_SECOND, second)
+    assert str(second) in _loaded_objects(tmp_path, route, so)      # unless it had it
+    monkeypatch.setenv("LD_PRELOAD", str(second))
+    assert (str(second) in _loaded_objects(tmp_path, route, so)) is listed
+
+
+def test_limits_says_what_is_not_listed():
+    text = (ROOT / "LIMITS.md").read_text(encoding="utf-8")
+    about = text.split("\n## What a pass is about\n", 1)[1].split("\n## ", 1)[0]
+    item = next((i for i in about.split("\n- ")
+                 if i.startswith("**Not every library that ran.**")), None)
+    assert item, "LIMITS.md does not say what artifact.loaded_objects leaves out"
+    flat = " ".join(item.split())
+    assert "- a library that was loaded and unloaded again in between;" in flat
+    assert "- a library that the process had loaded already." in flat

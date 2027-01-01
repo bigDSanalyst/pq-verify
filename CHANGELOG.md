@@ -94,6 +94,16 @@ versioning](https://semver.org/spec/v2.0.0.html).
   copy is not in it, the result is `CANNOT VERIFY`, exit 1, with the reason.
   Findings stand beside it. This is also what shows that the look before the
   load, which has to find the library not mapped yet, can find it at all.
+- **The documents said that a report lists every shared object that ran.**
+  `artifact.loaded_objects` holds those that were mapped during the audit and
+  still are when it ends; a contained audit also looks once the library is
+  loaded. One that was loaded and unloaded again in between is not in it. Nor
+  is one that the audit's process had loaded already: except in a contained
+  audit that process is Python, which often has the system's libcrypto
+  loaded, and README named a libcrypto as its example of what is listed. For
+  those audits the list itself has not changed. README, AGENTS.md,
+  EVIDENCE.md and `vendor_audit_template.py` now say what it holds, and
+  LIMITS.md what it leaves out.
 
 ## [2.24.0] — 2026-12-16
 

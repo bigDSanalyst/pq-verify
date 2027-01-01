@@ -47,6 +47,17 @@ produced it says, and nothing on this page.
   a sealed in-memory copy made from the same open file that was hashed, and
   says so if the file on disk changed meanwhile. A library the loader pulls
   in with it (a libcrypto) is still hashed by its path, after the load.
+- **Not every library that ran.** `artifact.loaded_objects` comes from the
+  process's memory map. It holds what was not mapped when the audit began and
+  is when it ends; `--audit-contained` also looks once the library is loaded.
+  It leaves out, without saying so:
+  - a library that was loaded and unloaded again in between;
+  - a library that the process had loaded already. Except in a contained
+    audit that process is Python, which often has the system's libcrypto
+    loaded. A library that uses that same libcrypto is audited with it, and
+    the report does not name it;
+  - code that was read into memory and run from there, rather than mapped
+    from a file.
 - **The code path this machine took.** A library that picks its code at run
   time (liboqs's distribution build chooses AVX2 or portable code from the
   CPU's features) is audited on the path the auditing CPU selects. Another
