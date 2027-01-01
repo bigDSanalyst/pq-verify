@@ -495,6 +495,17 @@ more or less than FIPS 204 calls for. That is how the randomised
 `keypair()` and `signature()` the libraries' users call are audited, not
 only the seed-taking internal functions.
 
+**A build without that harness**, as a library ships, is held to NIST's
+answers through its seed-taking functions (`keypair_internal`,
+`signature_internal`), where it exports them. If it has key generation or
+signing only in a form that draws its own randomness, NIST's answers do not
+apply to what that makes. The library's own verifier, which NIST's vectors do
+check, then has to accept its signatures (stage `roundTrip`): through each
+signing interface that it can also verify, 25 of them, on messages of 0 to
+13,824 bytes or on an external μ, each under a new key pair of the library's,
+none of which may come twice. That shows that the signatures are valid, not
+that the randomness in them is good.
+
 <!-- vendor-audits-dsa:begin -->
 | Library | Commit | Sets | keyGen | sigGen int / pure / pre-hash / μ | sigVer int / pure / pre-hash / μ | Every pre-hash verifies | Wycheproof verify / sign / length | Accumulated | Constant time | Not applicable | Mutants caught | Result |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -557,8 +568,6 @@ gcc -O2 -fPIC -shared -DMLD_CONFIG_PARAMETER_SET=65 -Imldsa-native/mldsa \
 pq-verify --audit-dsa ./libmldsanative65.so ML-DSA-65
 ```
 
-Without the harness, randomised APIs are reported not applicable and the
-seed-taking ones (`keypair_internal`, `signature_internal`) are audited.
 Never link the harness into a production build: it is deterministic by
 design.
 
@@ -645,6 +654,16 @@ them the way liboqs's users call them:
   signs hedged only, so a deterministic case is served PK.seed as addrnd, which
   is FIPS 205's deterministic variant. Each signature must draw exactly n
   bytes.
+- A liboqs that does not export the hook (one linked with an export list, or
+  inside another library) draws its own randomness, and NIST's answers do not
+  apply to the key pairs and signatures it makes. Its own verifiers, which
+  NIST's vectors do check, then have to accept its signatures (stage
+  `roundTrip`): one under each of 25 new key pairs of the pure algorithm, and
+  one under a key pair of each HashSLH-DSA algorithm. So does
+  `slh_verify_internal`, where it is exported, over the message that FIPS 205
+  says is signed, so that what a signer and its verifier get wrong alike is
+  found too. That shows that the signatures are valid, not that the randomness
+  in them is good.
 - Every algorithm's keypair is checked, NIST's first key through each
   HashSLH-DSA one, and every algorithm's sizes as `OQS_SIG_new` reports them.
 - The internal interface goes through `slh_sign_internal` and
@@ -1547,8 +1566,8 @@ same code as `--audit-kem` / `--audit-dsa`. The harness is untrusted:
 
 | Could have been assumed | What pq-verify does instead |
 |---|---|
-| The harness follows the protocol | It is checked. Crucible's protocol says `ML_DSA_Sign` takes FIPS 204's M′, but its CIRCL and liboqs harnesses sign M with an empty context. Which one a harness uses is settled against a NIST signature, and only what that convention can carry is sent. |
-| The harness is deterministic | Each operation is asked twice with the same inputs. Byte-exact checks a harness cannot be held to are not applicable, never passed. |
+| The harness follows the protocol | It is checked. Crucible's protocol says `ML_DSA_Sign` takes FIPS 204's M′, but its CIRCL and liboqs harnesses sign M with an empty context. Which one a harness uses is settled against a NIST signature, or by its own verifier if its signer draws its own `rnd`, and only what that convention can carry is sent. |
+| The harness is deterministic | Each operation is asked twice with the same inputs. Two different results make its byte-exact checks not applicable, never passed; a refusal does not. What it makes from its own randomness is checked by round trip: 25 new key pairs, and its own Decaps or Verify has to accept a ciphertext or a signature made with each (`roundTrip`). |
 | An error is the library refusing | Only once the harness has accepted its own fresh signature; otherwise CANNOT VERIFY, since none of its rejections can be scored. |
 | A crash, a hang, a reply that is not the protocol's (unparseable or nested too deep, outputs that are not an object of hex strings, a line over 1 MiB), or "unsupported" for an advertised function is a refusal | Never: CANNOT VERIFY. Scored as a refusal it would have passed every invalid-input check. `tests/fuzz_readers.py` corrupts one reply of a real audit at a time to hold this. |
 | The harness speaks for the library | Unprovable across a process boundary. The harness file is hashed; the library behind it is pinned only by the harness's own build (here, `go.sum`), and the report says a failure can be the harness's wiring. |
@@ -1605,10 +1624,12 @@ the first runs:
    templates; M with an empty context in the CIRCL and liboqs harnesses.
 2. The verify signature input: `signature` in the README; `sigma` in the
    test battery and the CIRCL harness. pq-verify sends both.
-3. Determinism: the liboqs harness's `ML_DSA_KeyGen` ignores its seed, so
-   byte-exact checks through it are not applicable.
+3. Determinism: the liboqs harness's `ML_DSA_KeyGen` and `ML_DSA_Sign`
+   ignore the seed and `rnd`, so byte-exact checks through them are not
+   applicable.
 4. `ML_DSA_Verify`'s `valid`: hex in the protocol; `true` / `false` in the
-   Bouncy Castle harness, which pq-verify cannot score: CANNOT VERIFY.
+   Bouncy Castle and liboqs harnesses, which pq-verify cannot score: CANNOT
+   VERIFY.
 
 ### Bouncy Castle (Java), through pq-verify's harness
 

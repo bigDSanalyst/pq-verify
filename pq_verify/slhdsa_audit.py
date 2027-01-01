@@ -27,6 +27,8 @@ Edge cases, beyond NIST's set:
                     for only two of the twelve per parameter set, so a verifier
                     hashing wrongly for the other ten passes them all; signing
                     is NIST-checked for all twelve (sigGenPreHash)
+    roundTrip       for a liboqs that draws its own randomness (see
+                    Randomness): its key pairs match and its signatures verify
     contextLength   a 256-byte context is refused (FIPS 205 Algorithms
                     22-25): signing refuses it outright, and verification
                     whatever signature comes with it
@@ -60,6 +62,18 @@ deterministic variant, opt_rand = PK.seed). Its randomised key generation
 draws through a callback, which pq-verify supplies. No randomness harness or
 special build is needed. liboqs's API draws through OQS_randombytes instead;
 see oqs below.
+
+A liboqs that does not export its hook draws its own randomness, and NIST's
+answers do not apply to the key pairs and signatures it makes. Its own
+verifiers, which NIST's sigVer vectors score, have to accept them instead
+(roundTrip): 25 new key pairs of the pure algorithm and one of each HashSLH-DSA
+algorithm, with a signature each. The checks that compare no randomness
+(preHashVerify, contextLength) run as they do with the hook. Where liboqs
+exports slh_verify_internal, which NIST's vectors score too, it also has to
+accept each of these signatures over FIPS 205's M', which pq-verify builds: a
+signer and a verifier that encode M' wrongly in the same way agree with each
+other, and NIST has a valid pre-hash signature for two of the twelve hash
+functions per set.
 
 Calling conventions, by symbol name:
   slhdsa-c   pq-code-package/slhdsa-c: one library for all twelve parameter
@@ -96,6 +110,7 @@ A case no entry point can express is counted as not applicable, with the
 reason, and never as a pass. An ambiguous role is never guessed
 (--slhdsa-symbol ROLE=SYMBOL).
 """
+import copy as _copy
 import ctypes as _ct
 import hashlib as _hashlib
 import os as _os
@@ -116,7 +131,8 @@ SETS = {
 STAGES = ("keyGen", "keyGenRBG",
           "sigGenInternal", "sigGenPure", "sigGenPreHash",
           "sigVerInternal", "sigVerPure", "sigVerPreHash")
-EDGE_STAGES = ("preHashVerify", "contextLength", "unknownPreHash", "rbgFailure", "sizes")
+EDGE_STAGES = ("preHashVerify", "roundTrip", "contextLength", "unknownPreHash", "rbgFailure",
+               "sizes")
 
 # Entry points by role, matched against the lowercased symbol.
 _ROLES = {
@@ -355,6 +371,11 @@ class VendorSLHDSA:
             return "no SLH-DSA entry point"
         return None
 
+    draws = False       # its functions take their randomness: see VendorSLHDSAOQS
+
+    def unseeded(self):
+        return False
+
     def other_keypairs(self):
         """Further key-generation entry points: [(label, key)] for keypair_rbg."""
         return []
@@ -414,6 +435,7 @@ class VendorSLHDSAOQS:
     (the oqs convention in the module docstring). Same methods as
     VendorSLHDSA; a call the API cannot express raises NotApplicable."""
     SLACK = 0           # as in VendorSLHDSA: the guard bytes are the room past the end
+    draws = False       # whether it draws its own randomness: only through drawing()
     _ARGS = {"keypair": ("keypair", [_P8, _P8]),
              "sign": ("sign", [_P8, _ct.POINTER(_SZ), _P8, _SZ, _P8]),
              "sign_ctx": ("sign_with_ctx_str", [_P8, _ct.POINTER(_SZ), _P8, _SZ, _P8, _SZ, _P8]),
@@ -462,9 +484,18 @@ class VendorSLHDSAOQS:
             self._free.restype, self._free.argtypes = None, [_ct.c_void_p]
 
     def has(self, role):
-        if role == "keypair":
-            return ("keypair", None) in self.fn and self.rng is not None
         return (role, None) in self.fn
+
+    def unseeded(self):
+        """Whether its key generation and signing can only draw their own
+        randomness: it exports no hook to serve them NIST's."""
+        return self.rng is None
+
+    def drawing(self):
+        """This library called as its users call it, with its own randomness."""
+        own = _copy.copy(self)
+        own.draws = True
+        return own
 
     def _need(self, role, ph, what):
         f = self.fn.get((role, ph))
@@ -473,9 +504,13 @@ class VendorSLHDSAOQS:
         return f
 
     def _drawing(self, data, call):
-        """call() with liboqs's RNG serving `data`: (result, request sizes)."""
+        """call() with liboqs's RNG serving `data`: (result, request sizes).
+        Through drawing(), `data` is not used, and the sizes are not known."""
+        if self.draws:
+            return call(), None
         if self.rng is None:
-            raise NotApplicable("liboqs exports no OQS_randombytes_custom_algorithm hook")
+            raise NotApplicable("liboqs draws its own randomness: it exports no "
+                                "OQS_randombytes_custom_algorithm hook to serve NIST's")
         self.rng.queue(data)
         return call(), list(self.rng.sizes)
 
@@ -484,8 +519,8 @@ class VendorSLHDSAOQS:
 
     def keypair_rbg(self, draw, key=None):
         if draw is None:
-            raise NotApplicable("liboqs's random-bytes hook returns void: "
-                                "it cannot report a failure")
+            raise NotApplicable(f"liboqs's random-bytes {'hook' if self.rng else 'function'} "
+                                "returns void: it cannot report a failure")
         f = self._need("keypair", key, f"keypair for {key or 'the pure algorithm'}")
         sk = (_ct.c_uint8 * (self.sk_len + self.SLACK))()
         pk = (_ct.c_uint8 * (self.pk_len + self.SLACK))()
@@ -534,7 +569,7 @@ class VendorSLHDSAOQS:
             return None                         # OQS_ERROR: refused
         if siglen.value != self.sig_len:
             raise RuntimeError(f"signature of {siglen.value} bytes, FIPS 205 says {self.sig_len}")
-        if sum(sizes) != self.n:
+        if sizes is not None and sum(sizes) != self.n:
             raise RuntimeError(f"signing drew {sum(sizes)} random bytes in requests {sizes}; "
                                f"FIPS 205 draws n = {self.n} (addrnd)")
         return bytes(sig[:self.sig_len])
@@ -597,6 +632,9 @@ class VendorSLHDSAOQS:
                 "sigVerPreHash": pair(pre, "verify", "verify_with_ctx_str"),
                 "contextLength": "pure and pre-hash entry points",
                 "preHashVerify": pair(pre, "sign_with_ctx_str", "verify_with_ctx_str"),
+                "roundTrip": ", and ".join(
+                    f"{x}{{keypair,sign,verify}}" for x in (pure, pre) if x
+                ) if self.unseeded() else None,
                 "unknownPreHash": None, "rbgFailure": None,
                 "sizes": "OQS_SIG_new" if self._new else None}
 
@@ -781,8 +819,67 @@ def run(v, vector_dir=None, live=False):
             want = _passed(ref["testPassed"])
             T.rec(stage, got == want, case, f"verdict {got}, NIST says {want}")
 
+    if v.unseeded():
+        v = v.drawing()                        # what is left compares no randomness
+        _round_trips(T, v)
     _edges(T, v, key)
     return T
+
+
+def _round_trip(T, v, stage, case, ph, m, ctx, keys):
+    """A signature that the library makes over m and ctx, with the pre-hash
+    function ph (None: pure) and the key pair (sk, pk) from keys(), which its
+    own verifier has to accept. keys() may answer why there is none."""
+    mprime = None
+    if v.draws and v.has("verify_internal"):   # NIST's answers do not check its M'
+        from .core import _slhdsa_message
+        mprime = _slhdsa_message(
+            {"signatureInterface": "external", "preHash": "preHash" if ph else "pure"},
+            {"message": m.hex(), "context": ctx.hex(), "hashAlg": ph})
+
+    def trip():
+        pair = keys()
+        if isinstance(pair, str):
+            return pair
+        sk, pk = pair
+        sig = (v.sign_prehash(m, ctx, ph, sk, None) if ph else v.sign(m, ctx, sk, None))
+        if sig is None:
+            return "refused to sign"
+        if (v.verify_prehash(m, sig, ctx, ph, pk) if ph else v.verify(m, sig, ctx, pk)) is not True:
+            return "rejected the signature it made"
+        if mprime is not None and v.verify_internal(mprime, sig, pk) is not True:
+            return "signed something other than FIPS 205's M'"
+        return ""
+    ok, why = _call(T, stage, case, trip)
+    if ok:
+        T.rec(stage, not why, case, why)
+
+
+ROUND_TRIPS = 25                # of the pure algorithm, as in pq_verify.dsa_audit
+
+
+def _round_trips(T, v):
+    """roundTrip (see the module docstring), for a library that draws its own
+    randomness: every signature under a new key pair of its own. The pure
+    algorithm's messages are of 0 to 13,824 bytes, and every other one comes
+    with a context, of up to FIPS 205's 255: there is an entry point for each."""
+    text, seen = bytes(range(256)) * 54, set()
+
+    def new_pair(ph):
+        rc, sk, pk, _sizes = v.keypair_rbg(b"", ph)
+        if rc != 0:
+            return f"key generation returned {rc}"
+        if pk in seen:
+            return "a key pair it had returned before"
+        seen.add(pk)
+        return sk, pk
+    for i in range(ROUND_TRIPS):
+        ctx = text[:min(12 * i, 255)] if i % 2 else b""
+        _round_trip(T, v, "roundTrip", f"key pair {i + 1}, a {i ** 3}-byte message", None,
+                    text[:i ** 3], ctx, lambda: new_pair(None))
+    for name, ph in v.other_keypairs():
+        _round_trip(T, v, "roundTrip", f"a key pair of {name}", ph, text[:64], b"",
+                    lambda: new_pair(ph))
 
 
 def _refusal(T, stage, case, make, valid, call):
@@ -823,20 +920,9 @@ def _prehash_round_trips(T, v, key):
         T.not_applicable("preHashVerify", len(PREHASHES),
                          "no NIST key pair for this parameter set")
         return
-    sk, pk = key
-    m, ctx = b"pq-verify", b"pq-verify pre-hash round trip"
     for ph in PREHASHES:
-        case = f"pre-hash round trip with {ph}"
-
-        def trip():
-            sig = v.sign_prehash(m, ctx, ph, sk, None)
-            if sig is None:
-                return "refused to sign"
-            return "" if v.verify_prehash(m, sig, ctx, ph, pk) is True else \
-                "rejected the signature it made"
-        ok, why = _call(T, "preHashVerify", case, trip)
-        if ok:
-            T.rec("preHashVerify", not why, case, why)
+        _round_trip(T, v, "preHashVerify", f"pre-hash round trip with {ph}", ph, b"pq-verify",
+                    b"pq-verify pre-hash round trip", lambda: key)
 
 
 def _refusals(T, v, key):
@@ -966,11 +1052,13 @@ def pqverify_audit_slhdsa(so_path, param_set="SLH-DSA-SHA2-128f", symbols=None, 
     # Each stage's outcome, and the verdict from them alone (pq_verify.verdict).
     # The stages this audit requires are named, so one that never ran is not
     # run, not absent: NIST's above, as not_run:<stage>, and every edge stage,
-    # each of which the run scores or declares not applicable. `sizes` alone
-    # has neither where the library reports no size.
+    # each of which the run scores or declares not applicable. Two have
+    # neither in some libraries: `sizes`, where it reports no size, and
+    # `roundTrip`, where it can be handed its randomness.
     from . import verdict as V
     outcomes = V.stage_outcomes(
-        T.detail, required=[s for s in EDGE_STAGES if s != "sizes" or via["sizes"]],
+        T.detail, required=[s for s in EDGE_STAGES if (s != "sizes" or via["sizes"])
+                            and (s != "roundTrip" or v.unseeded())],
         not_applicable=T.na)
     status, verified = V.verdict(outcomes)
     if verbose:

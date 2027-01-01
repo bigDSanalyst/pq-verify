@@ -6184,8 +6184,9 @@ def test_slhdsa_counts_match_the_docs():
 # ----------------------------------------------------------------------
 
 def _dsa_shim(tmp_path, keypair=None, sign=None, verify=None, extra_rng=0,
-              source="mldsa_shim.c", flags=()):
-    """Build a shim (tests/data/<source>, compiled with flags), register
+              source="mldsa_shim.c", flags=(), harness=True):
+    """Build a shim (tests/data/<source>, compiled with flags, linked with
+    pq-verify's randomness harness unless told not to), register
     dilithium-py-backed callbacks (each overridable), return (path, keepalive)."""
     import ctypes as C, pathlib, shutil, subprocess
     pytest.importorskip("dilithium_py")
@@ -6195,8 +6196,8 @@ def _dsa_shim(tmp_path, keypair=None, sign=None, verify=None, extra_rng=0,
     root = pathlib.Path(__file__).resolve().parent.parent
     so = tmp_path / f"libpqvtest_{pathlib.Path(source).stem}_{len(list(tmp_path.glob('*.so')))}.so"
     subprocess.run(["gcc", "-O1", "-fPIC", "-shared", *flags, "-o", str(so),
-                    str(root / "tests" / "data" / source),
-                    str(root / "pq_verify" / "harness" / "pqv_randombytes.c")],
+                    str(root / "tests" / "data" / source)]
+                   + [str(root / "pq_verify" / "harness" / "pqv_randombytes.c")] * harness,
                    check=True, capture_output=True)
     lib = C.CDLL(str(so))
     U8 = C.POINTER(C.c_uint8)
@@ -9438,7 +9439,9 @@ def _slhdsa_oracle(tmp_path, flags=(), accept_all=False, ignore_addrnd=False,
     """The shim, answering NIST's inputs with NIST's answers. Any other input
     gets a stand-in signature, a hash of the public key and of M' as FIPS 205
     builds it, so a signature the audit makes for its edge cases verifies
-    where it belongs and nowhere else. The keyword arguments plant faults:
+    where it belongs and nowhere else; and liboqs's keypair, given any other
+    seeds, a key pair with a hash of them as its root. The keyword arguments
+    plant faults:
     verify_long_ctx is how a verifier without the length check reads a
     256-byte context ("drop" ignores it, "truncate" writes 256 as the byte 0,
     "no-context" reads it as slhdsa-c's internal marker), verify_unknown_ph
@@ -9458,9 +9461,9 @@ def _slhdsa_oracle(tmp_path, flags=(), accept_all=False, ignore_addrnd=False,
     lib = C.CDLL(str(so))
     PS, N, SIG = "SLH-DSA-SHA2-128f", 16, 17088
     h, I = bytes.fromhex, {"Internal": 0, "Pure": 1, "PreHash": 2}
-    approved = {"SHA2-224", "SHA2-256", "SHA2-384", "SHA2-512", "SHA2-512/224", "SHA2-512/256",
-                "SHA3-224", "SHA3-256", "SHA3-384", "SHA3-512", "SHAKE-128", "SHAKE-256"}
-    sha256_oid = h("0609608648016503040201")
+    # FIPS 205's twelve, in the order of their OIDs' last byte, 1 to 12
+    approved = ("SHA2-256", "SHA2-384", "SHA2-512", "SHA2-224", "SHA2-512/224", "SHA2-512/256",
+                "SHA3-224", "SHA3-256", "SHA3-384", "SHA3-512", "SHAKE-128", "SHAKE-256")
     keys = {(h(t["skSeed"]), h(t["skPrf"]), h(t["pkSeed"])): (h(r["sk"]), h(r["pk"]))
             for _g, t, r in load_cases("keyGen", PS)}
     sigs, verdicts = {}, {}
@@ -9501,8 +9504,9 @@ def _slhdsa_oracle(tmp_path, flags=(), accept_all=False, ignore_addrnd=False,
             if mode == "no-hash":
                 return head
             ph = "SHA2-256"
-        tail = sha256_oid if ph == "SHA2-256" else ph.encode()   # a stand-in for the rest
-        return head + tail + hashlib.sha256(m).digest()
+        name = ph.replace("SHA2-", "sha").replace("-", "_").replace("/", "_").lower()
+        digest = hashlib.new(name, m).digest(*{"SHAKE-128": (32,), "SHAKE-256": (64,)}.get(ph, ()))
+        return head + h("06096086480165030402") + bytes([approved.index(ph) + 1]) + digest
 
     def stand_in(pk, mp):
         d = hashlib.sha256(b"pqvtest" + pk + mp).digest()
@@ -9515,8 +9519,9 @@ def _slhdsa_oracle(tmp_path, flags=(), accept_all=False, ignore_addrnd=False,
 
     @C.CFUNCTYPE(C.c_int, U8, U8, U8, U8, U8)
     def kg(sk, pk, a, b, c):
-        key = keys.get((at(a, N), at(b, N), at(c, N)))
-        return -1 if key is None else give(sk, pk, key)
+        seeds = at(a, N), at(b, N), at(c, N)
+        root = hashlib.sha256(b"".join(seeds)).digest()[:N]
+        return give(sk, pk, keys.get(seeds) or (b"".join(seeds) + root, seeds[2] + root))
 
     @C.CFUNCTYPE(C.c_int, U8, U8, RBG)
     def kgr(sk, pk, rbg):

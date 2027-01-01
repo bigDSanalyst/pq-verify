@@ -12,12 +12,23 @@
  *   -DPQVTEST_VERIFY_SHA3_512_AS_SHA2_512
  *       verify_pre_hash_internal encodes SHA3-512's OID as SHA2-512's (both
  *       64-byte digests, so the length check passes); signing is right
+ *
+ * -DPQVTEST_AS_SHIPPED is the library without its *_internal functions: the
+ * public API alone, whose functions draw from the system, not from pq-verify's
+ * harness (leave the harness out of the build). It adds keypair() and the
+ * external-mu pair. The callbacks are handed a mu behind the prefix "mu", which
+ * no message representative starts with.
  */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
+#ifdef PQVTEST_AS_SHIPPED
+#include <sys/random.h>
+#define randombytes getentropy
+#else
 int randombytes(uint8_t *out, size_t n);
+#endif
 
 #define SIGBYTES 3309
 
@@ -37,10 +48,31 @@ void pqvtest_register(kp_cb kp, sig_cb sg, ver_cb vf, int extra_rng) {
   KP = kp; SG = sg; VF = vf;
 }
 
+#ifdef PQVTEST_AS_SHIPPED
+int PQVTEST_MLDSA_NATIVE_MLDSA65_keypair(uint8_t *pk, uint8_t *sk) {
+  uint8_t seed[32];
+  randombytes(seed, sizeof seed);
+  return KP(pk, sk, seed);
+}
+
+int PQVTEST_MLDSA_NATIVE_MLDSA65_signature_extmu(uint8_t *sig, const uint8_t *mu,
+                                                 const uint8_t *sk) {
+  uint8_t rnd[32];
+  size_t siglen;
+  randombytes(rnd, sizeof rnd);
+  return SG(sig, &siglen, mu, 64, (const uint8_t *)"mu", 2, rnd, sk);
+}
+
+int PQVTEST_MLDSA_NATIVE_MLDSA65_verify_extmu(const uint8_t *sig, const uint8_t *mu,
+                                              const uint8_t *pk) {
+  return VF(sig, SIGBYTES, mu, 64, (const uint8_t *)"mu", 2, pk);
+}
+#else
 int PQVTEST_MLDSA_NATIVE_MLDSA65_keypair_internal(uint8_t *pk, uint8_t *sk,
                                                   const uint8_t *seed) {
   return KP(pk, sk, seed);
 }
+#endif
 
 static size_t pure_prefix(uint8_t *pre, const uint8_t *ctx, size_t ctxlen) {
   if (ctxlen > 255) return 0;
@@ -69,6 +101,7 @@ int PQVTEST_MLDSA_NATIVE_MLDSA65_verify(const uint8_t *sig, const uint8_t *m, si
   return VF(sig, SIGBYTES, m, mlen, pre, n, pk);
 }
 
+#ifndef PQVTEST_AS_SHIPPED
 /* MLD_PREHASH_* (mldsa_native.h) -> the hash's OID arc under
  * 2.16.840.1.101.3.4.2 and its digest length */
 static const struct { uint8_t arc; size_t len; } PH[13] = {
@@ -114,3 +147,4 @@ int PQVTEST_MLDSA_NATIVE_MLDSA65_verify_pre_hash_internal(
   if (!n) return -1;
   return VF(sig, SIGBYTES, NULL, 0, pre, n, pk);
 }
+#endif

@@ -19,6 +19,8 @@
  *                      (x86-64 only)
  *   -DPQV_HOOK=fn      key generation first calls fn(coins), which the test
  *                      defines in another file: a planted behaviour
+ *   -DMUT_OWN_COINS    key generation and encaps ignore the coins they are given and
+ *                      use others, new at each call (here, from a counter)
  *   -DMUT_KEEP_SECRET  decaps copies the message it decrypts, the secret its
  *                      shared key comes from, into the global pqvref_kept and
  *                      leaves it there: a secret left in memory, which
@@ -400,10 +402,27 @@ static void pke_decrypt(uint8_t m[32], const uint8_t *dk_pke, const uint8_t *c) 
 
 /* ---------------------------- ML-KEM ---------------------------- */
 
+#ifdef MUT_OWN_COINS
+static const uint8_t *own_coins(uint8_t *coins, size_t n)
+{
+    static uint8_t drawn[8];
+    size_t i;
+    for (i = 0; i < n; i += 32) {
+        if (!++drawn[0]) drawn[1]++;
+        H(drawn, sizeof drawn, coins + i);
+    }
+    return coins;
+}
+#endif
+
 int NAME(keypair_derand)(uint8_t *ek, uint8_t *dk, const uint8_t *coins)        /* Alg. 16 */
 {
 #ifdef PQV_HOOK
     PQV_HOOK(coins);
+#endif
+#ifdef MUT_OWN_COINS
+    uint8_t own[64];
+    coins = own_coins(own, 64);
 #endif
     tables();
     pke_keygen(ek, dk, coins);
@@ -416,6 +435,10 @@ int NAME(keypair_derand)(uint8_t *ek, uint8_t *dk, const uint8_t *coins)        
 int NAME(enc_derand)(uint8_t *ct, uint8_t *ss, const uint8_t *ek, const uint8_t *m)   /* Alg. 17 */
 {
     uint8_t h[32], kr[64];
+#ifdef MUT_OWN_COINS
+    uint8_t own[32];
+    m = own_coins(own, 32);
+#endif
     tables();
 #ifndef MUT_NO_EK_CHECK
     {

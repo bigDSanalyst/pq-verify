@@ -474,6 +474,7 @@ class ContainedHarness(Harness):
     """pq-verify's worker with a library loaded from a sealed copy."""
 
     fixed_buffers = True            # the C API takes buffers of fixed sizes
+    derandomised = True             # its functions take the seed: held to every answer
 
     def __init__(self, pinned, exe, symbols, sizes, timeout=DEFAULT_CALL_TIMEOUT,
                  use_filter=True, keep=None):
