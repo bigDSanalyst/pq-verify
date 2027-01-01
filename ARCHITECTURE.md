@@ -495,7 +495,7 @@ pq_verify/
                            Castle's Java provider. contained/: the worker
                            --audit-contained compiles and runs a library in
   vectors/                 Pinned vectors and their manifests (PROVENANCE.md)
-tests/test_pqverify.py     pytest suite (run on 3.9-3.14 in CI)
+tests/test_pqverify.py     pytest suite (run on 3.9-3.15 in CI)
 tools/                     Vendor audits, vector pinning, the re-pinning doctor
 pyproject.toml             Build config + console-script entry point
 DEMO.ipynb                 One-click Colab demo → 1566/1566

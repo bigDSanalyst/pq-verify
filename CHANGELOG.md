@@ -28,9 +28,24 @@ versioning](https://semver.org/spec/v2.0.0.html).
   PQClean's result is 38,951/38,953 (its constant-time finding unchanged)
   and liboqs's 245/245 per row; the mutant whose σ is 2% low now fails the
   chi-square too.
+- **Python 3.15** in CI's test matrix, the release workflow's and the
+  package's classifiers. GitHub's build of it has no C implementation of
+  decimal: 3.15 no longer makes one from its own copy of libmpdec unless told
+  to. Nothing in pq-verify needs it, but the curve checks count points more
+  slowly there ([docs/SEA.md](docs/SEA.md#performance)).
+- **A test holds the Python versions that pq-verify names, and those it runs
+  on, to the ones its suite runs on** (`tests/test_python_versions.py`): the
+  classifiers, the release workflow, README.md and ARCHITECTURE.md, and the
+  versions that the workflows, the Action, the container image and
+  SECURITY.md's container command use. The image had moved to Python 3.15,
+  which the suite had never run on, with every check green.
 
 ### Changed
 
+- **The container image is built on Python 3.15** (2.24.0's is on 3.13). The
+  results are the same. Its SLH-DSA suite takes about 40 seconds instead of
+  28, as long as the reference library, `slh-dsa`, has no compiled build for
+  3.15.
 - **`--audit-kem`, `--audit-dsa` and `--audit-slhdsa` take their verdict from
   each stage's outcome** (`pq_verify/verdict.py`), as `--audit-mceliece` has
   since 2.21.0.
