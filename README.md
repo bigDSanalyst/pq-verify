@@ -13,7 +13,7 @@
 
 You deploy post-quantum cryptography. pq-verify checks that **your** implementation computes the standard correctly, three ways:
 
-- **A library you can load** (`--audit-kem`, `--audit-dsa`, `--audit-slhdsa`, `--audit-hbs`, `--audit-so`): pq-verify drives the vendor's own entry points with NIST's ACVP vectors (every one for ML-KEM, ML-DSA and SLH-DSA; `--audit-hbs` checks LMS and XMSS against pinned vectors, sampling the larger trees unless `--audit-hbs-full`; `--audit-so` checks one NTT symbol directly), Wycheproof's edge cases where they exist, and malformed inputs, in a child process with a timeout, and binds the verdict to the sha256 of every shared object that ran.
+- **A library you can load** (`--audit-kem`, `--audit-dsa`, `--audit-slhdsa`, `--audit-hbs`, `--audit-so`): pq-verify drives the vendor's own entry points with NIST's ACVP vectors (every one for ML-KEM, ML-DSA and SLH-DSA; `--audit-hbs` checks LMS and XMSS against pinned vectors, sampling the larger trees unless `--audit-hbs-full`; `--audit-so` checks one NTT symbol directly), Wycheproof's edge cases where they exist, and malformed inputs, in a child process with a timeout, and binds the verdict to the library's sha256. The report also lists the sha256 of the shared objects that were loaded with it, [with exceptions](https://github.com/bigDSanalyst/pq-verify/blob/main/LIMITS.md#what-a-pass-is-about).
 - **An implementation you cannot load** — an HSM, a sealed binary, a remote service (`--emit-prompt SET --fresh-key K`): fresh ACVP questions derived from a seed only the auditor holds, in NIST's own format. Their answers exist nowhere until pq-verify computes them, so a correct response had to be computed, not copied.
 - **pq-verify itself**: its reference chain passes every pinned NIST ACVP vector: the 1566 of its default run (ML-KEM, ML-DSA, SLH-DSA, LMS), and SLH-DSA's 624 sigGen vectors on request. The FIPS 203 and FIPS 204 forward NTTs and their modular reductions carry Coq proofs over every input in range, about the algorithms as written in Coq ([what is proved, and what is only tested](https://github.com/bigDSanalyst/pq-verify/blob/main/LIMITS.md#proofs-and-tests)). This is what makes its verdicts on your code worth trusting; it is not a verdict on your code.
 
@@ -241,12 +241,14 @@ is built to deceive the audit can change its own verdict. A harness
 (`--audit-harness`) is a process of its own, with your user's privileges too.
 Audit a binary you do not trust in a container or a VM
 ([SECURITY.md](https://github.com/bigDSanalyst/pq-verify/blob/main/SECURITY.md#what-pq-verify-does-on-purpose)). The child records
-every shared object the audit mapped (`artifact.loaded_objects`: path, inode,
-sha256), so the binding covers the vendor library *and* what it pulled in — a
-libcrypto, a dependency found through `LD_LIBRARY_PATH` — plus any
-`LD_PRELOAD`/`LD_LIBRARY_PATH` in effect (`artifact.loader_environment`). The
-audited file is hashed before the run and again after it; if they differ, the
-verdict is `CANNOT VERIFY` ([LIMITS.md](https://github.com/bigDSanalyst/pq-verify/blob/main/LIMITS.md) says what that cannot catch).
+every shared object that was mapped during the audit and still is when it ends
+(`artifact.loaded_objects`: path, inode, sha256), so the report names what the
+vendor library pulled in, such as a dependency found through
+`LD_LIBRARY_PATH`. It does not name one that Python itself had loaded before,
+often the system's libcrypto. Any `LD_PRELOAD`/`LD_LIBRARY_PATH` in effect is
+recorded too (`artifact.loader_environment`). The audited file is hashed
+before the run and again after it; if they differ, the verdict is
+`CANNOT VERIFY`. [LIMITS.md](https://github.com/bigDSanalyst/pq-verify/blob/main/LIMITS.md#what-a-pass-is-about) says what that cannot catch, and what else the list leaves out.
 
 **A library kept away from its verdict.** `pq-verify --audit-contained
 build/libmlkem768.so ML-KEM-768` runs an ML-KEM library somewhere else: in a

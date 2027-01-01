@@ -9,7 +9,9 @@ pq-verify's JSON report. This file runs one command:
 
 pq-verify loads the library in a child process with a timeout, checks its NTT
 against the FIPS 203 or FIPS 204 definition, and binds the verdict to the
-sha256 of every shared object that ran. Only the library's own code is judged.
+library's sha256. The report also lists the sha256 of shared objects that were
+loaded with it (LIMITS.md says which it leaves out). Only the library's own
+code is judged.
 
 The NTT is one function of the scheme. To audit a whole ML-KEM or ML-DSA
 implementation against NIST's ACVP vectors, run `pq-verify --audit-kem` or
