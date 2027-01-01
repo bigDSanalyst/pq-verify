@@ -87,17 +87,19 @@ that gives you, and what it does not:
   its core-dump limit to zero, drops its capabilities, sets `no_new_privs`
   and installs a seccomp filter. pq-verify confirms all four in
   `/proc/<pid>/status` and `/proc/<pid>/limits`, and that the library is not
-  mapped yet, before it tells the worker to load it. The filter is a
-  deny-list. On it: starting a process, running another program, a new
-  session or process group; sockets; opening a file for writing, creating,
-  renaming, removing or truncating one, changing its mode, owner, times or
-  attributes; signalling, tracing or reading another process; io_uring;
-  mounts and namespaces; keyrings, System V IPC and POSIX message queues. The
-  worker prints it (`pqv_worker --policy`), and a test makes every call on it.
-  A library that makes one is killed by the kernel, and the audit reports a
-  finding (`ISO-SECCOMP-VIOLATION`). A process still there when the audit
-  ends is stopped and reported (`ISO-ESCAPEE`), wherever it has ended up:
-  pq-verify adopts what the worker's tree orphans.
+  mapped yet, before it tells the worker to load it. Once it is loaded, and
+  again when the audit ends, pq-verify looks for the sealed copy in the
+  worker's memory map; a library that makes the map unreadable is not
+  verified. The filter is a deny-list. On it: starting a process, running
+  another program, a new session or process group; sockets; opening a file for
+  writing, creating, renaming, removing or truncating one, changing its mode,
+  owner, times or attributes; signalling, tracing or reading another process;
+  io_uring; mounts and namespaces; keyrings, System V IPC and POSIX message
+  queues. The worker prints it (`pqv_worker --policy`), and a test makes every
+  call on it. A library that makes one is killed by the kernel, and the audit
+  reports a finding (`ISO-SECCOMP-VIOLATION`). A process still there when the
+  audit ends is stopped and reported (`ISO-ESCAPEE`), wherever it has ended
+  up: pq-verify adopts what the worker's tree orphans.
 - **What it can still do: read any file your user can read.** Your SSH keys,
   your cloud credentials, and NIST's expected answers, which are published
   and which this package ships (`pq_verify/vectors/acvp_vectors.json.gz`).

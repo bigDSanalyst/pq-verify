@@ -26,7 +26,8 @@ most often gets wrong. `tests/test_agent_docs.py` holds it to the code.
   test scaffolding that must never ship.
 - **What a result is about.** The report binds it to the bytes that ran:
   `artifact.sha256` (the audited file, hashed before and after the run),
-  `artifact.loaded_objects` (every shared object the audit mapped) and
+  `artifact.loaded_objects` (the shared objects loaded with it and kept, but
+  not one that Python had loaded before, often the system's libcrypto) and
   `artifact.loader_environment` (any `LD_PRELOAD` or `LD_LIBRARY_PATH`).
   Check these, not the file name.
 - **Prompts.** Always `pq-verify --emit-prompt SET --fresh-key FILE`. Without

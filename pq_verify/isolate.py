@@ -29,10 +29,12 @@ audit, can change its own verdict, and it runs with the user's privileges.
 SECURITY.md says to audit a binary you do not trust in a container or a VM.
 
 The child also records which shared objects the audit mapped into the process
-(/proc/self/maps, before and after the call), hashed, so the report binds the
-code that actually ran: the vendor library AND whatever it pulled in (a
-libcrypto, a dependency found through LD_LIBRARY_PATH), not just the one path
-pq-verify was given.
+(/proc/self/maps, before and after the call), hashed, so the report names the
+vendor library and what it pulled in (a dependency found through
+LD_LIBRARY_PATH), not just the one path pq-verify was given. What the process
+had mapped before the call is not in that list, even if the library uses it:
+Python often has the system's libcrypto loaded. LIMITS.md says what else is
+not.
 
 Set PQV_IN_PROCESS=1 to run audits in-process (debugging only; the report
 says so).
