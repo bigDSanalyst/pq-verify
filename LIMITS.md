@@ -400,31 +400,38 @@ exact on the inputs it ran, and says nothing about inputs it did not run;
 the one approximate figure, the parameter estimate above, is not a verdict. Random and
 accumulated vectors widen the inputs; they do not turn a test into a bound.
 
-The verdict is moving to one rule (`pq_verify/verdict.py`). Each stage an
-audit requires is a pass, a fail, could not be checked, not run, or not
-applicable; `VERIFIED` needs a pass and nothing but passes and stages that do
-not apply; any fail is `FINDINGS PRESENT`; anything else is `CANNOT VERIFY`.
-A report whose own counts or findings disagree with its stages' outcomes is
-`CANNOT VERIFY`, saying so. The tests check the rule on every combination of
-outcomes over up to five stages. That validates the rule; it does not prove
-that an audit reports each stage's outcome correctly.
+Nine audits take their verdict from one rule (`pq_verify/verdict.py`):
+`--audit-kem`, `--audit-dsa`, `--audit-slhdsa`, `--audit-fndsa`,
+`--audit-mceliece`, `--audit-hqc`, `--audit-hbs`, `--audit-harness` and
+`--audit-contained`. Each stage an audit requires is a pass, a fail, could not
+be checked, not run, or not applicable; `VERIFIED` needs a pass and nothing
+but passes and stages that do not apply; any fail is `FINDINGS PRESENT`;
+anything else is `CANNOT VERIFY`. A report whose own counts or findings
+disagree with its stages' outcomes is `CANNOT VERIFY`, saying so. The tests
+check the rule on every combination of outcomes over up to five stages. That
+validates the rule; it does not prove that an audit reports each stage's
+outcome correctly.
 
-`--audit-kem`, `--audit-dsa`, `--audit-slhdsa` and `--audit-mceliece` go
-through it. Each names the stages it requires, so an audit in which one never
-ran is not `VERIFIED`. Three checks count in the verdict only when they find
-something, so the rule cannot tell if one of them did not run: writes outside
-a buffer (the report gives the number of calls checked), what an ML-DSA
-library draws from its random generator, and the secret-division check
-(`PQV013`; an ML-KEM report says why it did not run).
+Each audit names the stages it requires, so one in which a stage never ran is
+not `VERIFIED`, and the tests take each stage away in turn. The rule does not
+see:
 
-The other library audits, `--audit-fndsa`, `--audit-hqc`, `--audit-hbs`,
-`--audit-harness` and `--audit-contained`, have not moved. They compare how
-many checks passed with how many ran, so one that lost a stage would still
-say `VERIFIED` if the rest passed, and no test yet holds them to more. The
-scan, the source audit, `--verify-response`, `--verify-hybrid` and
-pq-verify's checks of its own references have not moved either. The test
-suite lists every report still to move, and each moves when its own fault
-tests are written.
+- **A stage that ran only in part.** It works on stages, not cases: one that
+  ran some of its cases, and passed them, is a pass. The report has the number
+  (`stages`). If some of a stage's cases do not apply to the library, the
+  others must have run. There is one exception. In an ML-DSA, SLH-DSA or
+  harness audit, a stage of NIST's vectors reads as not applicable when none of
+  its cases ran and one did not apply, whatever became of the others.
+- **A check known only by what it finds.** If one of these did not run, the
+  rule cannot tell: writes outside a buffer (`--audit-kem`, `--audit-dsa` and
+  `--audit-slhdsa` report the number of calls checked), what an ML-DSA library
+  draws from its random generator, and the secret-division check (`PQV013`; an
+  ML-KEM report says why it did not run).
+
+The scan and `--audit-so`, the source audit, `--verify-response`,
+`--verify-hybrid` and pq-verify's checks of its own references have not moved
+to this rule. The test suite lists every report still to move, and each moves
+when its own fault tests are written.
 
 ## Proofs and tests
 

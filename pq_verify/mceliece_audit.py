@@ -153,6 +153,7 @@ class VendorMcEliece:
 class _Tally:
     def __init__(self):
         self.detail, self.na, self.failures = {}, {}, []
+        self.partly = set()     # stages with cases that do not apply, and others that do
 
     def rec(self, stage, ok, case, detail=""):
         p, t = self.detail.get(stage, (0, 0))
@@ -160,9 +161,13 @@ class _Tally:
         if not ok and len(self.failures) < 50:
             self.failures.append({"stage": stage, "case": case, "detail": detail})
 
-    def not_applicable(self, stage, count, why):
+    def not_applicable(self, stage, count, why, some=False):
+        """`count` cases of a stage that do not apply; with `some`, others of
+        its cases do, and the stage must still have run."""
         c, _ = self.na.get(stage, (0, why))
         self.na[stage] = (c + count, why)
+        if some:
+            self.partly.add(stage)
 
 
 def audit_key(v, T, k, want_pivots=False):
@@ -198,7 +203,7 @@ def audit_key(v, T, k, want_pivots=False):
     if unseen:
         T.not_applicable("keyGen", 1, f"the pivots record (key {k} was redrawn for "
                                       f"nontrivial pivots, and {unseen}): a library that "
-                                      f"does not record pivots stores the same c")
+                                      f"does not record pivots stores the same c", some=True)
     return pk, sk, trivial
 
 
@@ -354,7 +359,8 @@ def run(v):
             if zero is None:
                 T.not_applicable("decaps", len(ZERO_CASES),
                                  f"no key had the zero element in its support (the audit's "
-                                 f"{len(keys)}, and {ZERO_DRAWS} more drawn from the library)")
+                                 f"{len(keys)}, and {ZERO_DRAWS} more drawn from the library)",
+                                 some=True)
             elif zero.problem:
                 for label in ZERO_CASES:
                     T.rec("decaps", False, f"key {k}: {label}", zero.problem)
@@ -468,7 +474,7 @@ def pqverify_audit_mceliece(so_path, param_set="mceliece348864", symbols=None,
         from .ct_audit import MCE_OPS
         required += ["ct:" + op for op in MCE_OPS]
     outcomes = V.stage_outcomes(T.detail, required=required, cannot={"ct:unavailable"},
-                                not_applicable=T.na)
+                                not_applicable=set(T.na) - T.partly)
     status, verified = V.verdict(outcomes)
     via = {"keyGen": v.sym.get("keypair"), "encaps": v.sym.get("enc"),
            "decaps": v.sym.get("dec"), "padding": v.sym.get("dec"),

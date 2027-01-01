@@ -51,6 +51,10 @@ Three rules keep a harness from producing a false pass:
     roundTrip): its own key pairs have to open what it encapsulates to them,
     to the same shared secret, and its own signatures have to verify.
   * An "error" reply is a refusal, as a nonzero return is for a C library.
+
+The verdict follows from each stage's outcome (pq_verify.verdict), and from
+RUN below where the run itself did not hold: a harness that died, or that
+could not be stopped cleanly.
 """
 import copy as _copy
 import json as _json
@@ -62,9 +66,13 @@ import signal as _signal
 import subprocess as _sp
 import threading as _threading
 
+from . import coverage as _coverage, verdict as _verdict
 from .display import shown
 
 DEFAULT_CALL_TIMEOUT = 60          # seconds per request
+# The run as a whole, among the stages' outcomes only when it could not be
+# made, ended or confirmed: cannot_check, and the result's 'reason' says why.
+RUN = "run"
 # A reply carries at most a few keys and a signature: tens of kilobytes in
 # hex. A longer line is a protocol break, not something to buffer.
 MAX_REPLY_BYTES = 1 << 20
@@ -308,8 +316,12 @@ def fresh_kem_sets(param_set, seed, count):
 
 
 def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
-    """`fresh` is (seed, tests per group) or None."""
-    from .edge import run_kem as edge_kem
+    """`fresh` is (seed, tests per group) or None. Returns (tally, na,
+    failures, det, outcomes): what each stage counted, what does not apply
+    and why, and the outcome of each stage, lost ones included
+    (pq_verify.verdict)."""
+    from .core import _kem_stages
+    from .edge import KEM_STAGES, run_kem as edge_kem
     h.need("ML_KEM_KeyGen", "ML_KEM_Encaps", "ML_KEM_Decaps")
     b = HarnessKEM(h, param_set)
     # A harness that hands its inputs to fixed-size C buffers (pq-verify's own
@@ -399,6 +411,8 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
                         rec(pre + "encaps", False, case, f"refused a valid key: {exc}")
                 elif fn == "decapsulation":
                     if "dk" not in t or "c" not in t or "k" not in t:
+                        # not a pass: it could not be run, as --audit-kem says
+                        rec("decapsSkipped", False, case, "a vector without its dk, c or k")
                         continue
                     if b.seed_dk:
                         skip(pre + "decaps", why_seed)
@@ -426,9 +440,15 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
                     rec(pre + stage, accepted == want, case,
                         "accepted an invalid key" if accepted else "refused a valid key")
 
+    # The stages this audit requires, besides NIST's (coverage.require below)
+    # and those of the fresh questions, which are NIST's again. Each is named,
+    # so one that never ran is not run, not absent.
+    required, no_case = [], set()
     vectors(kg, ed)
     if not exact:
+        required.append("roundTrip")
         _kem_round_trips(b, param_set, rec)
+    asked = False
     if fresh:
         # Inputs nobody has seen, answers computed here and now: a library
         # that looks NIST's published answers up has nothing to look up.
@@ -437,6 +457,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
         try:
             vectors(*fresh_kem_sets(param_set, seed, count), pre="fresh:",
                     ref="pq-verify's reference on a fresh input")
+            asked = True
         except FreshError as exc:
             # Not asked is not checked. The verdict stands on what did run,
             # but the run is degraded: the integrity report names what was
@@ -449,6 +470,8 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
 
     if edge:
         res = edge_kem(b, param_set)
+        required += KEM_STAGES
+        no_case |= set(res["stages_not_applicable"])
         for stage, (p, t) in res["stages"].items():
             tally[stage] = (p, t)
         failures.extend({"stage": f["stage"], "case": f["case"], "detail": f["detail"]}
@@ -461,6 +484,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
                           "; ".join(why) or "inputs this harness cannot be handed")
     if accumulated:
         from . import accumulated as _acc
+        required.append("accumulated")
         if not exact:
             na["accumulated"] = (1, "CCTV accumulated vectors need deterministic key "
                                     "generation and encapsulation")
@@ -470,8 +494,21 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
             if not ok:
                 failures.append({"stage": "accumulated", "case": f"{accumulated} cases",
                                  "detail": why})
+    nist = _kem_stages(param_set)
+    _coverage.require(tally, nist | {"fresh:" + s for s in nist if asked}, na)
+    outcomes = _stage_outcomes(tally, na, required, no_case)
     return tally, na, failures, {"keyGen": det_kg, "encaps": det_en,
-                                 "seed_form_dk": b.seed_dk}
+                                 "seed_form_dk": b.seed_dk}, outcomes
+
+
+def _stage_outcomes(tally, na, required, no_case):
+    """Each stage's outcome. In `na` two entries name no stage: "edge", a
+    count of cases over all the edge stages (`no_case` has the stages none of
+    whose cases apply), and "fresh", questions that could not be built, which
+    leaves the run degraded and the scope partial and has no outcome."""
+    return _verdict.stage_outcomes(
+        tally, required=required, cannot={"decapsSkipped"},
+        not_applicable=no_case | (set(na) - {"edge", "fresh"}))
 
 
 def _kem_round_trips(b, param_set, rec):
@@ -605,6 +642,12 @@ class HarnessDSA:
 
     via = entry             # an operation's route is the protocol's function
 
+    def unseeded(self):
+        """The operations this harness ignores the randomness it is given for
+        (VendorDSA.unseeded)."""
+        return [op for op, exact in (("keygen", self.det_keygen), ("sign_pure", self.det_sign))
+                if not exact]
+
     def drawing(self):
         """This harness asked for a key pair or a signature, not for NIST's:
         one that ignores the randomness it is given can be asked too."""
@@ -709,8 +752,9 @@ class HarnessDSA:
 
 
 def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
-    from .dsa_audit import run_acvp
-    from .edge import run_dsa as edge_dsa
+    """Returns what run_kem does."""
+    from .dsa_audit import require_stages, run_acvp
+    from .edge import DSA_STAGES, run_dsa as edge_dsa
     h.need("ML_DSA_KeyGen", "ML_DSA_Sign", "ML_DSA_Verify")
     v = HarnessDSA(h, param_set)
     v.probe()
@@ -733,10 +777,14 @@ def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
     keypair = nist_keypair(lambda d: (load(d, "prompt.json"),
                                       load(d, "expectedResults.json")), param_set)
     round_trip_prehashes(own, keypair, tally, na, failures)
-    if not (v.det_keygen and v.det_sign):
+    if v.unseeded():
         round_trips(own, keypair, tally, na, failures)
+    # the stages this audit requires, besides NIST's and the round trips
+    required, no_case = [], set()
     if edge:
         res = edge_dsa(v, param_set)
+        required += ["edge:" + s for s in DSA_STAGES]
+        no_case |= {"edge:" + s for s in res["stages_not_applicable"]}
         for stage, (p, t) in res["stages"].items():
             tally["edge:" + stage] = (p, t)
         if res["not_applicable"]:
@@ -748,12 +796,15 @@ def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
                          "detail": f["detail"]} for f in res["failures"][:20])
     if accumulated:
         from .dsa_audit import run_accumulated
+        required.append("accumulated")
         acc = run_accumulated(v, param_set, accumulated, tally, na)
         if acc and not acc["ok"]:
             failures.append({"stage": "accumulated", "case": f"{accumulated} cases",
                              "detail": acc["detail"]})
+    require_stages(v, tally, na, also=("preHashVerify",))
+    outcomes = _stage_outcomes(tally, na, required, no_case)
     return tally, na, failures, {"keyGen": v.det_keygen, "sign": v.det_sign,
-                                 "message": v.convention}
+                                 "message": v.convention}, outcomes
 
 
 # ─────────────────────────────── the audit ───────────────────────────────
@@ -782,7 +833,8 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
     """Audit the implementation behind a Crucible-protocol harness.
 
     `command` is the harness command line (a string, split with shlex, or a
-    list). Returns a result dict; 'status' is CANNOT VERIFY (with 'reason')
+    list). Returns a result dict. Its 'status' follows from its 'outcomes'
+    ({stage: outcome}, pq_verify.verdict): CANNOT VERIFY, with a 'reason',
     when the harness died or lacks the functions the parameter set needs.
 
     `fresh` (tests per group; ML-KEM only) adds NIST's vector sets rebuilt
@@ -818,7 +870,7 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
     h = None
     died = None
     unfinished = []         # what went wrong stopping the harness or finishing
-    tally, na, failures, det, calls = {}, {}, [], {}, 0
+    ran, calls = ({}, {}, [], {}, {}), 0
     try:
         h = (start or Harness)(argv, timeout=timeout)
         base["implementation"] = h.implementation
@@ -833,20 +885,17 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
             print(f"  vectors : {base['vectors']}")
             print("=" * 68)
         runner = run_kem if kem else run_dsa
-        tally, na, failures, det = runner(h, param_set, load, edge=edge,
-                                          accumulated=accumulated,
-                                          fresh=(seed, fresh) if seed else None)
+        ran = runner(h, param_set, load, edge=edge, accumulated=accumulated,
+                     fresh=(seed, fresh) if seed else None)
         calls = h.calls
     except HarnessDied as exc:
         died = str(exc)
-        tally, na, failures, det = {}, {}, [], {}
     except (OSError, _sp.TimeoutExpired) as exc:
         # The operating system refused the audit a pipe, a file or a process
         # part way through. A partial run is not an audit: CANNOT VERIFY, as a
         # harness that died. It used to escape as a traceback, with no report.
         # A pq-verify defect is not caught here; it is reported as one.
         died = f"the audit stopped on an operating-system error: {exc}"
-        tally, na, failures, det = {}, {}, [], {}
     finally:
         if h is not None:
             try:
@@ -855,6 +904,7 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
                 # Said with the outcome, never in its place: raised here, it
                 # replaced the result, or the exception in flight.
                 unfinished.append(f"the harness could not be stopped cleanly: {exc}")
+    tally, na, failures, det, outcomes = ran
     if seed is not None:
         base["fresh"]["seed"] = seed.hex()     # told only now: the harness is gone
         # Whether any was asked, by what was scored: a seed drawn for
@@ -864,44 +914,52 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
             base["fresh"]["not_asked"] = (na.get("fresh") or (0, died or
                                           "no fresh question was posed"))[1]
     if died is not None:
-        result = dict(base, verified=False, status="CANNOT VERIFY", reason=died,
-                      passed=0, total=0, detail={}, not_applicable={},
-                      not_applicable_total=0, failures=[])
+        result = not_made(base, died)
     else:
-        result = _result(base, tally, na, failures, det, calls)
+        result = _result(base, tally, na, failures, det, outcomes, calls)
     if finish is not None:
         try:
             result = finish(result, h)
         except (OSError, _sp.TimeoutExpired) as exc:
             unfinished.append(f"the audit could not be finished: {exc}")
     if unfinished:
-        result = _unfinished(result, unfinished)
+        result = cannot_confirm(result, unfinished)
     if verbose:
         _print_result(result, describe.get("closing"),
                       brief=died is not None and result["status"] == "CANNOT VERIFY")
     return result
 
 
-def _unfinished(result, why):
-    """A run that could not end cleanly (the harness not stopped, the
-    audit's last checks not made) is not verified. Its findings stand, as
-    FINDINGS PRESENT; otherwise it is CANNOT VERIFY, saying why. Stopping
-    what the audit started is part of the audit: for a contained one, it is
-    how the worker's tree is known to be gone."""
-    said = "; ".join(why)
-    out = dict(result, harness_notes=list(result.get("harness_notes") or []) + list(why))
-    if out.get("status") != "FINDINGS PRESENT":
-        out.update(status="CANNOT VERIFY", verified=False,
-                   reason=f"{out['reason']}; {said}" if out.get("reason") else said)
-    return out
+def not_made(base, reason):
+    """The result of an audit that could not be made, or stopped part way: no
+    stage counts, and `reason` says why."""
+    outcomes = {RUN: _verdict.CANNOT_CHECK}
+    status, verified = _verdict.verdict(outcomes)
+    return dict(base, verified=verified, status=status, reason=reason, stopped=True,
+                outcomes=outcomes, passed=0, total=0, detail={}, not_applicable={},
+                not_applicable_total=0, failures=[])
 
 
-def _result(base, tally, na, failures, det, calls):
+def cannot_confirm(result, why):
+    """A run that could not end cleanly (the harness not stopped, the audit's
+    last checks not made), or whose checks may not be of the library they
+    name, is not verified. Its findings stand, as FINDINGS PRESENT; otherwise
+    it is CANNOT VERIFY. Either way it says why. Stopping what the audit
+    started is part of the audit: for a contained one, it is how the worker's
+    tree is known to be gone."""
+    outcomes = dict(result["outcomes"], **{RUN: _verdict.CANNOT_CHECK})
+    status, verified = _verdict.verdict(outcomes)
+    reasons = [result["reason"]] if result.get("reason") else []
+    return dict(result, outcomes=outcomes, status=status, verified=verified,
+                reason="; ".join(reasons + list(why)),
+                harness_notes=list(result.get("harness_notes") or []) + list(why))
+
+
+def _result(base, tally, na, failures, det, outcomes, calls):
     p_all = sum(p for p, _ in tally.values())
     t_all = sum(t for _, t in tally.values())
     na_all = sum(c for c, _ in na.values())
-    verified = p_all == t_all and t_all > 0
-    status = "VERIFIED" if verified else ("FINDINGS PRESENT" if t_all else "CANNOT VERIFY")
+    status, verified = _verdict.verdict(outcomes)
     notes = []
     if det.get("message") == "M, empty context":
         notes.append("the harness treats ML_DSA_Sign/Verify's \"message\" as M with an "
@@ -917,7 +975,8 @@ def _result(base, tally, na, failures, det, calls):
             notes.append(f"the harness's {k} ignores its randomness input; byte-exact "
                          f"{k} checks are not applicable, and what it makes is checked by "
                          f"round trip instead (roundTrip)")
-    return dict(base, verified=verified, status=status, passed=p_all, total=t_all,
+    return dict(base, verified=verified, status=status, outcomes=outcomes,
+                passed=p_all, total=t_all,
                 detail=tally, not_applicable={k: list(x) for k, x in na.items()},
                 not_applicable_total=na_all, failures=failures, deterministic=det,
                 harness_notes=notes, calls=calls)
@@ -928,17 +987,24 @@ def _print_result(r, closing=None, brief=False):
         print(f"  CANNOT VERIFY: {shown(r.get('reason'), 400)}")
         return
     for s, (p, t) in r["detail"].items():
-        print(f"  {'PASS' if p == t else 'FAIL'}  {s:16s} {p}/{t}")
+        if s.startswith(_coverage.NOT_RUN):
+            print(f"  FAIL  {s[len(_coverage.NOT_RUN):]:16s} no vector ran: not checked")
+        else:
+            print(f"  {'PASS' if p == t else 'FAIL'}  {s:16s} {p}/{t}")
     for s, (c, why) in r["not_applicable"].items():
         print(f"  n/a   {s:16s} {c}: {shown(why, 400)}")
+    _verdict.print_never_ran(r["outcomes"])
     for f in r["failures"][:5]:
         print(f"        ✗ {f['stage']} {shown(f['case'])}: {shown(f['detail'], 400)}")
     for n in r.get("harness_notes") or []:
-        print(f"  note: {shown(n, 400)}")
+        if n not in (r.get("reason") or ""):        # the reason is printed below
+            print(f"  note: {shown(n, 400)}")
     fr = r.get("fresh")
     if fr and fr.get("seed"):
         print(f"  fresh : seed {fr['seed']} ({fr['seed_source']})" if fr.get("asked", True)
               else "  fresh : none asked, so no seed was used")
+    if r.get("reason"):
+        print(f"  CANNOT VERIFY: {shown(r['reason'], 400)}")
     na_all = r.get("not_applicable_total", 0)
     print("=" * 68)
     print(f"  RESULT: {r['passed']}/{r['total']} — {r['status']}"

@@ -28,7 +28,8 @@ inputs from Falcon's domain and compares every answer with
 Before the reference is trusted it is checked on what it is about to ask:
 against this machine's own IEEE-754 arithmetic (scaled, add, mul, div, sqrt),
 and, for ApproxExp, against 2^63 * ccs * exp(-x) to 60 digits, within the
-2^-50 its authors report. If either check fails, the stage does not run.
+2^-50 its authors report. If either check fails, no stage here runs, and the
+audit is not verified: nothing could judge functions the library does export.
 
 Falcon's domain, from the code's own contract: values are zeros or normal
 numbers -- never subnormals, infinities or NaNs -- and the caller keeps results
@@ -62,6 +63,7 @@ M64 = (1 << 64) - 1
 SIGN = 1 << 63
 OPS = ("scaled", "add", "mul", "div", "sqrt", "expm_p63")
 STAGES = tuple("fpr_" + op for op in OPS)
+UNCONFIRMED = "fpr:cannot-verify"   # the stage recorded in their place: see run()
 # Without these three, a group of fpr_* symbols is not the emulation: a build
 # on the CPU's floating point inlines them, and what it does export (such as
 # fpr_expm_p63) takes doubles, not 64-bit words.
@@ -463,8 +465,9 @@ def _case(name, op, a, b):
 
 def run(lib_path, exported, param_set, tally, prefix=None, seed=None, scale=1):
     """Ask every bound primitive its cases and record each answer in
-    `tally`, stage fpr_<op>. Returns what the report needs: the seed, the
-    implementations asked, the reference's own check."""
+    `tally`, stage fpr_<op>; or, where the reference could not be confirmed,
+    the one failed case of UNCONFIRMED. Returns what the report needs: the
+    seed, the implementations asked, the reference's own check."""
     seed_given = seed is not None
     seed = seed if seed_given else _os.urandom(32)
     info = {"seed": seed.hex(), "seed_supplied": seed_given, "implementations": [],
@@ -482,9 +485,10 @@ def run(lib_path, exported, param_set, tally, prefix=None, seed=None, scale=1):
     asked = cases(seed, scale)
     ok, worst = check_reference(asked)
     if not ok:
+        # The library exports the functions and nothing here can judge them:
+        # a check that could not be made, not one that does not apply.
         info["reference"] = worst
-        for st in STAGES:
-            tally.not_applicable(st, 1, f"the reference could not be confirmed: {worst}")
+        tally.detail[UNCONFIRMED] = (0, 1)
         return info
     info["reference"] = "confirmed"
     # pq-verify's ApproxExp against 2^63 ccs exp(-x), largest |difference| over
@@ -497,7 +501,8 @@ def run(lib_path, exported, param_set, tally, prefix=None, seed=None, scale=1):
         fns = _bind(lib, syms)
         for op in OPS:
             if op not in fns:
-                tally.not_applicable("fpr_" + op, 1, f"{impl}fpr_{op} is not exported")
+                tally.not_applicable("fpr_" + op, 1, f"{impl}fpr_{op} is not exported",
+                                     some=any(op in syms for _impl, syms in found))
                 continue
             f, name = fns[op], syms[op]
             for a, b in asked[op]:

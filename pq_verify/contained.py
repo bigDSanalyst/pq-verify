@@ -52,8 +52,10 @@ import tempfile
 import threading
 import time
 
+from . import verdict as _verdict
 from .display import shown
-from .harness_audit import DEFAULT_CALL_TIMEOUT, Harness, HarnessDied, _unfinished
+from .harness_audit import (DEFAULT_CALL_TIMEOUT, Harness, HarnessDied, cannot_confirm,
+                            not_made)
 
 FRESH_DEFAULT = 8                   # fresh tests per group
 MAX_LIBRARY = 1 << 30
@@ -690,9 +692,7 @@ ESCAPEE = "ISO-ESCAPEE"
 def _cannot(base, reason, verbose):
     if verbose:
         print(f"  CANNOT VERIFY: {shown(reason, 400)}")
-    return dict(base, verified=False, status="CANNOT VERIFY", reason=reason,
-                passed=0, total=0, detail={}, not_applicable={},
-                not_applicable_total=0, failures=[])
+    return not_made(base, reason)
 
 
 def pqverify_audit_contained(so_path, param_set, keypair=None, encaps=None, decaps=None,
@@ -814,8 +814,6 @@ def _finish(result, h, pinned, built, use_filter):
     the sealed copy is still what was hashed."""
     if h is not None:
         h.close()                   # a worker that never finished starting, too
-    detail = dict(result.get("detail") or {})
-    failures = list(result.get("failures") or [])
     c = dict(h.containment) if h is not None else {}
     c["worker"] = dict(built)
     c["filter"] = "on" if use_filter else "OFF (pq-verify's own tests only)"
@@ -850,12 +848,21 @@ def _finish(result, h, pinned, built, use_filter):
         c["sealed_copy_unchanged"] = pinned.rehash() == pinned.sha256 and pinned.sealed()
     except OSError:
         c["sealed_copy_unchanged"] = False
+    if not c["sealed_copy_unchanged"]:
+        # What ran is not what was hashed, so what its stages found, a failure
+        # included, is not about the library this result names. An in-process
+        # audit whose file changes counts nothing either. What the library did
+        # to its worker stands.
+        result = not_made(result, "; ".join(filter(None, [
+            result.get("reason"), "the sealed copy of the library is no longer what was hashed"])))
+    detail = dict(result.get("detail") or {})
+    failures = list(result.get("failures") or [])
     c["file_on_disk_changed_during_audit"] = pinned.disk_changed()
     if c["file_on_disk_changed_during_audit"]:
         notes.append("the file on disk changed during the audit; what ran, and what this "
                      f"result is bound to, is the sealed copy (sha256 {pinned.sha256})")
 
-    died = result["status"] == "CANNOT VERIFY" and not result.get("total")
+    died = bool(result.get("stopped"))      # no stage of the harness audit counts
     reason = result.get("reason")
     if died and h is not None and not h.killed_by_us and (h.proc.returncode or 0) < 0:
         # "the harness exited (status -11)" is the harness audit's wording
@@ -869,36 +876,32 @@ def _finish(result, h, pinned, built, use_filter):
         notes.append("the fresh questions were derived from a seed supplied to this run. "
                      "A supplied seed is on the command line, where the worker can read "
                      "it: this reproduces an earlier result, it does not ask anything new")
-    ran = h is not None and h.containment.get("confirmed_before_load")
-    if ran and not died:
-        detail["containment"] = (0 if any(f["stage"] == "containment" for f in findings) else 1, 1)
-        detail["bounds"] = (0 if h.outside else 1, 1)
-    else:
-        for stage in {f["stage"] for f in findings}:
-            detail[stage] = (0, 1)
+    # The two stages this audit adds to the harness audit's. It requires both
+    # of a run that did not stop part way; what was found, before it stopped
+    # included, is a finding whatever became of the rest.
+    added = {f["stage"]: (0, 1) for f in findings}
+    if not died:
+        added.setdefault("bounds", (1, 1))
+        if h.containment.get("confirmed_before_load"):
+            added.setdefault("containment", (1, 1))
+    added = dict(sorted(added.items(), reverse=True))       # containment, then bounds
+    outcomes = dict(result["outcomes"], **_verdict.stage_outcomes(
+        added, required=() if died else ("containment", "bounds")))
+    status, verified = _verdict.verdict(outcomes)
+    detail.update(added)
     failures = findings + failures
-    passed = sum(p for p, _ in detail.values())
-    total = sum(t for _, t in detail.values())
-    out = dict(result, detail=detail, failures=failures, passed=passed, total=total,
+    out = dict(result, outcomes=outcomes, status=status, verified=verified,
+               detail=detail, failures=failures,
+               passed=sum(p for p, _ in detail.values()),
+               total=sum(t for _, t in detail.values()),
                harness_notes=notes, containment=c)
     out["loaded_objects"] = artifact_objects
     if died:
         out["reason"] = reason
-    if findings:
-        out.update(status="FINDINGS PRESENT", verified=False)
-    elif not c["sealed_copy_unchanged"]:
-        out.update(status="CANNOT VERIFY", verified=False,
-                   reason="the sealed copy of the library is no longer what was hashed")
-    elif died:
-        out.update(status="CANNOT VERIFY", verified=False)
-    elif not use_filter:
-        out.update(status="CANNOT VERIFY", verified=False,
-                   reason="the worker ran without its filter; such a run is never VERIFIED")
-    else:
-        verified = passed == total and total > 0
-        out.update(verified=verified,
-                   status="VERIFIED" if verified else
-                   ("FINDINGS PRESENT" if total else "CANNOT VERIFY"))
-    if h is not None and h.unconfirmed and h.unconfirmed not in str(out.get("reason")):
-        out = _unfinished(out, [h.unconfirmed])
-    return out
+    # What leaves in doubt that the checks are of this library, contained.
+    doubts = []
+    if not use_filter:
+        doubts.append("the worker ran without its filter; such a run is never VERIFIED")
+    if h is not None and h.unconfirmed and h.unconfirmed not in str(reason):
+        doubts.append(h.unconfirmed)
+    return cannot_confirm(out, doubts) if doubts else out

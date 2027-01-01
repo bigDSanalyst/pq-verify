@@ -311,9 +311,10 @@ the library.
 **Scope is part of the verdict.** `--audit-dsa` and `--audit-hbs` reports carry
 `scope`: how many cases ran, how many were not applicable (no entry point can
 be given them, or the adapter declares a parameter set unsupported) and how
-many were not run (sampled or over budget). `VERIFIED` with
-`scope.complete: false` means every check that ran passed, not that every
-check ran; `--require-full-coverage` fails it.
+many were not run (sampled or over budget, a stage that no case reached, or a
+check that could not be made). `VERIFIED` with `scope.complete: false` means
+every check that ran passed, not that every check ran;
+`--require-full-coverage` fails it.
 
 **Fresh questions.** NIST's published questions have published answers, so
 for an audit through the prompt/response route pose fresh ones, whose inputs
