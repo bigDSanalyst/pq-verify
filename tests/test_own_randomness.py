@@ -175,19 +175,20 @@ class _KEMOfHashes:
     """HarnessKEM's operations with ML-KEM-512's lengths, K a hash of what
     both sides have. For what the round trips ask and how they score it."""
 
-    def __init__(self, ek=800, c=768, K=32, refuses=False):
-        self.ek, self.c, self.K, self.refuses = ek, c, K, refuses
+    def __init__(self, ek=800, dk=1632, c=768, K=32, refuses=False, seed_dk=False):
+        self.ek, self.dk, self.c, self.K = ek, dk, c, K
+        self.refuses, self.seed_dk = refuses, seed_dk
 
     def keygen(self, d, z):
         ek = _hashed(self.ek, d, z)
-        return ek, _hashed(1632, ek)
+        return ek, _hashed(self.dk, ek)
 
     def encaps(self, ek, m):
         from pq_verify.harness_audit import Refused
         if self.refuses:
             raise Refused("bad key")
         c = _hashed(self.c, ek, m)
-        return c, self.decaps(_hashed(1632, ek), c)
+        return c, self.decaps(_hashed(self.dk, ek), c)
 
     def decaps(self, dk, c):
         return _hashed(self.K, dk, c)
@@ -195,11 +196,17 @@ class _KEMOfHashes:
 
 @pytest.mark.parametrize("fault, why", [
     ({}, None),
+    ({"dk": 64, "seed_dk": True}, None),
     ({"refuses": True}, "refused its own key or ciphertext: bad key"),
-    ({"ek": 801}, "an ek, c or K that is not of FIPS 203's length"),
-    ({"c": 767}, "an ek, c or K that is not of FIPS 203's length"),
-    ({"K": 31}, "an ek, c or K that is not of FIPS 203's length"),
-], ids=["none", "refuses its own keys", "a key a byte too long", "a ciphertext a byte too short",
+    ({"ek": 801}, "ek is 801 bytes, not 800"),
+    ({"dk": 1633}, "dk is 1633 bytes, not 1632"),
+    ({"dk": 64}, "dk is 64 bytes, not 1632"),
+    ({"dk": 1632, "seed_dk": True}, "dk is 1632 bytes, not 64"),
+    ({"c": 767}, "c is 767 bytes, not 768"),
+    ({"K": 31}, "K is 31 bytes, not 32"),
+], ids=["none", "none, its keys are seeds", "refuses its own keys", "a public key a byte too long",
+        "a secret key a byte too long", "a seed, which its Decaps does not take",
+        "an expanded key, where it keeps seeds", "a ciphertext a byte too short",
         "a secret a byte too short"])
 def test_what_a_round_trip_holds_ml_kem_to(fault, why):
     from pq_verify.harness_audit import _kem_round_trips

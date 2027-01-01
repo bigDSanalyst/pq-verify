@@ -21,6 +21,10 @@ Results are reported in stages, the same shape --audit-kem uses:
   edgeDk      an invalid decapsulation key must be refused (FIPS 203 §7.3)
   edgeLength  a wrong-length input must be refused (Python APIs only: a C
               entry point takes fixed-size buffers, so it cannot be asked)
+  decapsSeed  ML-KEM, for a library that keeps decapsulation keys as the seed
+              d || z (FIPS 203 §7.1): edgeValid's cases that carry the seed,
+              which is the key itself there. They are the published answers
+              for a Decaps that refuses NIST's keys, which are expanded
   sigVerify   ML-DSA: verify must accept exactly the valid signatures
   sigGen      ML-DSA: deterministic signing must reproduce the signature
 
@@ -37,6 +41,7 @@ MANIFEST = os.path.join(_VEC, "EDGE_MANIFEST.json")
 KEM_SETS = ("ML-KEM-512", "ML-KEM-768", "ML-KEM-1024")
 DSA_SETS = ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
 KEM_STAGES = ("edgeValid", "edgeEk", "edgeDk", "edgeLength")
+SEED_STAGE = "decapsSeed"
 DSA_STAGES = ("sigVerify", "sigGen", "edgeLength")
 
 _bundle_cache = None
@@ -121,6 +126,8 @@ def _cctv_records(text):
 #   kind 'keygen'  args (d, z)          expected (ek, dk or None)
 #   kind 'encaps'  args (ek, m)         expected (c, K) or None (must refuse)
 #   kind 'decaps'  args (dk, c)         expected K or None (must refuse)
+#   kind 'decaps_seed'      args (d, z, c)   expected K
+#   kind 'decaps_seed_len'  args (seed, c)   one of them of the wrong length
 
 def kem_cases(param_set):
     level = param_set.rsplit("-", 1)[1]
@@ -193,6 +200,13 @@ def kem_cases(param_set):
         out.append(("edgeEk", f"cctv modulus ML-KEM-{level} line {i + 1}",
                     ("ModulusOverflow",), "encaps", (_h(ln.strip()), m), None))
     return out
+
+
+def kem_seeds(param_set):
+    """The decapsulation keys published as seeds d || z, each with a ciphertext
+    of the right length, which FIPS 203's Decaps always answers."""
+    return [(args[0] + args[1], args[2]) for _, _, _, kind, args, _ in kem_cases(param_set)
+            if kind == "decaps_seed"]
 
 
 # ────────────────────────────── KEM backends ──────────────────────────────
@@ -284,6 +298,27 @@ def _kem_case_applies(backend, kind, args, expected, param_set):
     return True
 
 
+def _by_seed(backend):
+    """The ways to give this backend's Decaps a key published as its seed, each
+    a function of (seed, c): through its KeyGen, unless that ignores the seed
+    it is sent; and as it is, to a library that keeps its keys in that form,
+    whose Decaps then has to refuse one of the wrong length itself."""
+    ways = []
+    if getattr(backend, "exact_keygen", True):
+        ways.append(lambda seed, c: backend.decaps(backend.keygen_seed(seed)[1], c))
+    if getattr(backend, "seed_dk", False):
+        ways.append(backend.decaps)
+    return ways
+
+
+def _refuses(f, *args):
+    try:
+        f(*args)
+    except Exception:
+        return True
+    return False
+
+
 def _run_kem_case(backend, kind, args, expected):
     """Returns (ok, detail)."""
     try:
@@ -297,14 +332,11 @@ def _run_kem_case(backend, kind, args, expected):
             return True, ""
         if kind == "decaps_seed":
             d, z, c = args
-            _, dk = backend.keygen(d, z)
-            K = backend.decaps(dk, c)
-            return (K == expected), ("" if K == expected else "K differs")
+            ok = {decaps(d + z, c) == expected for decaps in _by_seed(backend)} == {True}
+            return ok, ("" if ok else "K differs")
         if kind == "decaps_seed_len":
-            seed, c = args
-            _, dk = backend.keygen_seed(seed)
-            backend.decaps(dk, c)
-            return False, "wrong-length input accepted"
+            ok = {_refuses(decaps, *args) for decaps in _by_seed(backend)} == {True}
+            return ok, ("" if ok else "wrong-length input accepted")
         if kind == "encaps":
             c, K = backend.encaps(*args)
             if expected is None:
@@ -318,7 +350,7 @@ def _run_kem_case(backend, kind, args, expected):
                 return False, "invalid input accepted"
             return (K == expected), ("" if K == expected else "K differs")
     except Exception as e:  # a refusal
-        if expected is None or kind == "decaps_seed_len":
+        if expected is None:
             return True, ""
         return False, f"refused a valid input: {type(e).__name__}: {str(e)[:80]}"
     raise ValueError(kind)
@@ -336,11 +368,19 @@ def _run_result(stages, failures, na):
                                             if n and not stages[s][1])}
 
 
-def run_kem(backend, param_set, max_failures=20):
-    stages = {s: [0, 0] for s in KEM_STAGES}
-    failures, na = [], dict.fromkeys(KEM_STAGES, 0)
+def run_kem(backend, param_set, max_failures=20, seeds_only=False):
+    """Every case, by stage. To a backend whose `seed_dk` says it keeps its
+    decapsulation keys as seeds, those that carry one are SEED_STAGE, which
+    always applies; `seeds_only` leaves out all the others."""
+    seed_dk = getattr(backend, "seed_dk", False)
+    stages = {s: [0, 0] for s in ((SEED_STAGE,) if seed_dk else ()) + KEM_STAGES}
+    failures, na = [], dict.fromkeys(stages, 0)
     for stage, cid, flags, kind, args, expected in kem_cases(param_set):
-        if not _kem_case_applies(backend, kind, args, expected, param_set):
+        if seed_dk and kind == "decaps_seed":
+            stage = SEED_STAGE
+        elif seeds_only:
+            continue
+        elif not _kem_case_applies(backend, kind, args, expected, param_set):
             na[stage] += 1
             continue
         ok, why = _run_kem_case(backend, kind, args, expected)

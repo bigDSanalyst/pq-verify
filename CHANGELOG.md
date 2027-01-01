@@ -178,6 +178,43 @@ versioning](https://semver.org/spec/v2.0.0.html).
   signs M or M′ was settled by comparing its signature with NIST's, which such
   a signer never returns, so its verifier was sent the wrong one. Its verifier
   now settles it, on a valid signature of Wycheproof's.
+- **`--audit-harness` reported findings for a correct ML-KEM harness** whose
+  library keeps decapsulation keys as their seed d ‖ z and draws its own
+  randomness, as Go's `crypto/mlkem` does through its public API. NIST's
+  decapsulation vectors hold expanded keys, which such a library refuses. It
+  was known by KeyGen giving back the seed it had been sent, which a library
+  that draws its own never does, so every refusal counted as a failure. Every
+  release with `--audit-harness` did this, 2.11.0 to 2.24.0. For ML-KEM-768
+  through Go 1.26.1's public API, 2.24.0 reports 15/30; the same harness is now
+  `VERIFIED`, 1,148/1,148.
+  - **Now it is asked.** NIST's keys are not applicable if the library's own
+    are 64 bytes, its Decaps takes a published seed, and it refuses every one
+    of NIST's.
+  - **It is not excused.** A new stage, `decapsSeed`, holds its Decaps to the
+    shared secrets that Wycheproof publishes for seeds. Round trips alone do
+    not: a library that expands seeds as FIPS 203's draft did, or derives its
+    shared secret as Kyber did, agrees with itself.
+- **`--audit-harness` could be `VERIFIED` with a faulty Decaps, if the library
+  keeps its keys as seeds** and takes the seed it is sent, in the same
+  releases. No result in AUDITS.md is one of these:
+  - if Decaps took a seed of the wrong length. KeyGen was sent it first, and
+    refused it.
+  - if Decaps took expanded keys as well, without FIPS 203's hash check. It
+    was not asked NIST's keys. It is now.
+  - whatever Decaps returned, if the audit was called from Python without the
+    edge cases and without the accumulated vectors. Nothing else looked at it.
+    `decapsSeed` is now asked in any case. The command line always asks the
+    edge cases.
+
+  In the rows of AUDITS.md for Go, `decapsSeed` has 161 and 162 of the checks
+  that `edgeValid` had. The totals are the same.
+- **`--audit-harness` could be `VERIFIED` for an ML-KEM library whose own
+  decapsulation keys are neither seeds nor expanded keys**, if it draws its own
+  randomness, in the same releases: a seed with a byte after it, say, or with
+  its expanded key after it. A Decaps that takes NIST's keys may take those
+  besides, so the round trips above would not find them either. What the
+  harness makes now has to be of FIPS 203's lengths. No result in AUDITS.md is
+  one of these.
 - **`--audit-contained` could refuse a correct library, or list the wrong
   files in a `VERIFIED` report.** It told the files its worker had mapped
   apart by inode number alone, and a number is unique in one filesystem only.

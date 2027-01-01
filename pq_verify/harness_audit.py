@@ -35,7 +35,7 @@ library; pq-verify hashes the harness executable, not the library behind
 it, and a failure can sit in the harness's wiring as well as in the library.
 The report says both.
 
-Three rules keep a harness from producing a false pass:
+Four rules keep a harness from producing a false pass:
   * A harness that crashes, hangs, breaks the protocol, or answers
     "unsupported" for a function it advertised ends the audit: CANNOT
     VERIFY. It is never read as the library refusing an input -- which, for
@@ -47,9 +47,14 @@ Three rules keep a harness from producing a false pass:
     ignore the seed. Each operation is asked twice with the same inputs. Two
     different results, and nothing else, make its byte-exact checks not
     applicable, with the reason, never a pass. What such a harness makes is
-    checked all the same, by the operation NIST's vectors do score (stage
+    checked all the same, by the operation published answers do score (stage
     roundTrip): its own key pairs have to open what it encapsulates to them,
     to the same shared secret, and its own signatures have to verify.
+  * A library that keeps its decapsulation keys as seeds is not known by its
+    refusals alone. NIST's keys, which are expanded, do not apply to it only
+    if its own are 64 bytes, its Decaps takes a published seed, and it refuses
+    every one of NIST's. Its Decaps then has to give Wycheproof's published
+    answers for seeds (stage decapsSeed), whatever else the audit leaves out.
   * An "error" reply is a refusal, as a nonzero return is for a C library.
 
 The verdict follows from each stage's outcome (pq_verify.verdict), and from
@@ -260,20 +265,23 @@ class HarnessKEM:
     def __init__(self, h, param_set):
         self.h = h
         self.ps = int(param_set.rsplit("-", 1)[1])
-        self.seed_dk = False        # dk kept as the 64-byte seed d || z
+        self.seed_dk = False        # its own dk is the 64-byte seed d || z
+        self.expanded_dk = True     # held to the answers for an expanded dk
         self.exact_keygen = True    # held to the answer for the seed it is given
         self.exact_encaps = True
 
     def accepts(self, kind, args, expected):
-        """Edge cases this library can be handed. A seed-form library takes no
-        expanded decapsulation key. One that draws its own randomness has no
-        answer to compare with for a seed it ignores; that it refuses an
-        invalid key takes no seed, and is asked."""
+        """Edge cases this library can be handed. One that keeps its
+        decapsulation keys as seeds may take no expanded key. One that draws
+        its own randomness has no answer to compare with for a seed it
+        ignores; that it refuses an invalid key takes no seed, and is asked."""
         if kind == "decaps":
-            return not (self.seed_dk and len(args[0]) != 64)
+            return self.expanded_dk
         if kind == "encaps":
             return self.exact_encaps or expected is None
-        return self.exact_keygen    # the rest start from a seed
+        if kind == "keygen":
+            return self.exact_keygen
+        return self.exact_keygen or self.seed_dk    # Decaps, with a key as its seed
 
     def keygen(self, d, z):
         o = self.h.call("ML_KEM_KeyGen", {"randomness": d + z}, {"param_set": self.ps})
@@ -321,7 +329,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
     and why, and the outcome of each stage, lost ones included
     (pq_verify.verdict)."""
     from .core import _kem_stages
-    from .edge import KEM_STAGES, run_kem as edge_kem
+    from .edge import KEM_STAGES, SEED_STAGE, kem_seeds, run_kem as edge_kem
     h.need("ML_KEM_KeyGen", "ML_KEM_Encaps", "ML_KEM_Decaps")
     b = HarnessKEM(h, param_set)
     # A harness that hands its inputs to fixed-size C buffers (pq-verify's own
@@ -365,12 +373,32 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
     b.exact_keygen = det_kg or derandomised
     b.exact_encaps = det_en or derandomised
     exact = b.exact_keygen and b.exact_encaps
+
+    def takes(keys):
+        """Whether Decaps answers for any of these (dk, c)."""
+        for dk, c in keys:
+            try:
+                b.decaps(dk, c)
+                return True
+            except Refused:
+                pass
+        return False
+
     # FIPS 203 §7.1 lets an implementation keep the decapsulation key as its
-    # seed d || z (Go's crypto/mlkem and BoringSSL do). NIST's decapsulation
-    # vectors carry only the expanded key, which such a library cannot take.
-    b.seed_dk = dk0 == d0 + z0 and not derandomised
+    # seed d || z (Go's crypto/mlkem and BoringSSL do): 64 bytes, which no
+    # expanded key is. NIST's decapsulation vectors carry only the expanded
+    # key. They are not applicable to a library whose own keys are seeds, if
+    # it refuses every one of NIST's: its Decaps is then held to the answers
+    # published for seeds, whatever else the audit leaves out (SEED_STAGE).
+    if len(dk0) == 64 and not derandomised:
+        b.seed_dk = dk0 == d0 + z0 or takes(kem_seeds(param_set))
+        b.expanded_dk = not b.seed_dk or takes(
+            (bytes.fromhex(t["dk"]), bytes.fromhex(t["c"])) for g in ed["testGroups"]
+            if g.get("parameterSet") == param_set and g.get("function") == "decapsulation"
+            for t in g["tests"] if "dk" in t and "c" in t)
     why_seed = ("the library keeps decapsulation keys in seed form (d || z, FIPS 203 "
-                "§7.1); NIST's decapsulation vectors carry only the expanded key")
+                "§7.1) and refused all of NIST's, which are expanded; Wycheproof's "
+                f"seeds check its Decaps instead ({SEED_STAGE})")
     why_kg = "the harness ignores the key-generation randomness (two calls, two results)"
     why_en = "the harness ignores the encapsulation randomness (two calls, two results)"
 
@@ -414,7 +442,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
                         # not a pass: it could not be run, as --audit-kem says
                         rec("decapsSkipped", False, case, "a vector without its dk, c or k")
                         continue
-                    if b.seed_dk:
+                    if not b.expanded_dk:
                         skip(pre + "decaps", why_seed)
                         continue
                     try:
@@ -425,7 +453,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
                         rec(pre + "decaps", False, case, f"refused: {exc}")
                 elif fn in ("encapsulationKeyCheck", "decapsulationKeyCheck"):
                     stage = "ekCheck" if fn == "encapsulationKeyCheck" else "dkCheck"
-                    if stage == "dkCheck" and b.seed_dk:
+                    if stage == "dkCheck" and not b.expanded_dk:
                         skip(pre + "dkCheck", why_seed)
                         continue
                     try:
@@ -468,16 +496,16 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
             if exc.missing:
                 DEGRADED["deps"].append(exc.missing)
 
-    if edge:
-        res = edge_kem(b, param_set)
-        required += KEM_STAGES
+    if edge or b.seed_dk:
+        res = edge_kem(b, param_set, seeds_only=not edge)
+        required += (KEM_STAGES if edge else ()) + ((SEED_STAGE,) if b.seed_dk else ())
         no_case |= set(res["stages_not_applicable"])
         for stage, (p, t) in res["stages"].items():
             tally[stage] = (p, t)
         failures.extend({"stage": f["stage"], "case": f["case"], "detail": f["detail"]}
                         for f in res["failures"][:20])
         if res["not_applicable"]:
-            why = [why_seed] if b.seed_dk else []
+            why = [] if b.expanded_dk else [why_seed]
             if not exact:
                 why.append("cases whose seed or randomness this harness ignores")
             na["edge"] = (res["not_applicable"],
@@ -515,24 +543,28 @@ def _kem_round_trips(b, param_set, rec):
     """Stage roundTrip: what a harness makes from randomness of its own.
 
     NIST's vectors say nothing about those keys, ciphertexts and shared
-    secrets. They do score Decaps, so Decaps scores them: 25 new key pairs, a
-    ciphertext for each, and the shared secret out of it again, each of FIPS
-    203's length."""
+    secrets. Published answers do score its Decaps, NIST's or those for seeds,
+    so Decaps scores them: 25 new key pairs, a ciphertext for each, and the
+    shared secret out of it again. Each, and the decapsulation key, has to be
+    as long as FIPS 203 says: a Decaps that takes the published keys may take
+    its own in another form besides."""
     from .core import _KEM_SIZES
     from .dsa_audit import ROUND_TRIPS
-    ek_n, _, ct_n = _KEM_SIZES[param_set][:3]
+    ek_n, dk_n, ct_n = _KEM_SIZES[param_set][:3]
+    sizes = {"ek": ek_n, "dk": 64 if b.seed_dk else dk_n, "c": ct_n, "K": 32}
     seen = set()
 
     def refused(i):
-        """Why Decaps does not agree with what the harness made, or None."""
+        """What is wrong with what the harness made, or None."""
         try:
             ek, dk = b.keygen(bytes([i, 0]) * 16, bytes([i, 1]) * 16)
             c, K = b.encaps(ek, bytes([i, 2]) * 16)
             back = b.decaps(dk, c)
         except Refused as exc:
             return f"refused its own key or ciphertext: {exc}"
-        if (len(ek), len(c), len(K)) != (ek_n, ct_n, 32):
-            return "an ek, c or K that is not of FIPS 203's length"
+        for name, made in (("ek", ek), ("dk", dk), ("c", c), ("K", K)):
+            if len(made) != sizes[name]:
+                return f"{name} is {len(made)} bytes, not {sizes[name]}"
         if ek in seen:
             return "a key pair it had returned before"
         seen.add(ek)
@@ -836,6 +868,10 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
     list). Returns a result dict. Its 'status' follows from its 'outcomes'
     ({stage: outcome}, pq_verify.verdict): CANNOT VERIFY, with a 'reason',
     when the harness died or lacks the functions the parameter set needs.
+
+    `edge=False` leaves out Wycheproof's and CCTV's edge cases, but for the
+    answers that stand in for NIST's where a library keeps its decapsulation
+    keys as seeds (stage decapsSeed).
 
     `fresh` (tests per group; ML-KEM only) adds NIST's vector sets rebuilt
     from a seed drawn for this run: inputs nobody has seen, scored against

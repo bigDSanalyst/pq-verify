@@ -203,6 +203,17 @@ about the library is claimed.
     unless NIST has a valid signature for it: for each parameter set it has
     one for two of the twelve pre-hash functions, and for an empty context in
     three of the twelve sets.
+- **ML-KEM keys kept as seeds.** A library may keep a decapsulation key as its
+  seed d ‖ z, and refuse an expanded one. NIST's decapsulation vectors hold
+  expanded keys only, so through a harness (`--audit-harness`) none of NIST's
+  answers checks the Decaps of such a library. Wycheproof's for seeds do
+  (`decapsSeed`): 160 to 162 shared secrets per parameter set, 29 to 31 of
+  them by implicit rejection. `--audit-kem` and `--audit-contained` hand every
+  library expanded keys, and report findings for a correct one that takes only
+  seeds.
+  - If KeyGen ignores the seed it is sent, it could give back 64 bytes by which
+    Decaps looks the key up. If its Decaps takes seeds as well, that is not
+    found.
 - **FN-DSA (draft).** Verification is checked against pinned vectors and
   malformed inputs. A library's signatures are checked for validity under
   pq-verify's verifier, with no nonce reused, not byte for byte: signing is

@@ -106,8 +106,12 @@ _ROUTES = {
         "keyGen encaps accumulated"),
     "harness, ML-KEM, seeds for keys": (
         "--audit-harness", "ML-KEM-512",
-        "keyGen encaps ekCheck edgeValid edgeEk edgeLength accumulated",
+        "keyGen encaps ekCheck decapsSeed edgeValid edgeEk edgeLength accumulated",
         "decaps dkCheck edgeDk"),
+    "harness, ML-KEM, seeds for keys, its own randomness": (
+        "--audit-harness", "ML-KEM-512",
+        "ekCheck roundTrip decapsSeed edgeEk edgeLength",
+        "keyGen encaps decaps dkCheck edgeValid edgeDk accumulated"),
     "harness, ML-DSA": (
         "--audit-harness", "ML-DSA-44",
         "keyGen sigGenInternal sigGenPure sigGenPreHash sigVerInternal sigVerPure "
@@ -138,6 +142,7 @@ _ASKED = {"--audit-kem": ["--accumulated", "100", "--constant-time"],
 _HARNESS = {"harness, ML-KEM": ("", "no-ek-check"),
             "harness, ML-KEM, its own randomness": ("none own", "zero-K own"),
             "harness, ML-KEM, seeds for keys": ("seed-dk", None),
+            "harness, ML-KEM, seeds for keys, its own randomness": ("seed-dk own", None),
             "harness, ML-DSA": ("", "repeated-hint"),
             "harness, ML-DSA, its own randomness": ("none own", "first-kib own")}
 _KEEP = []                                  # the shims' callbacks
@@ -402,6 +407,8 @@ _REQUIRED += [("ML-DSA, mldsa-native's API", "preHashVerify"),
               ("ML-DSA, its own randomness", "roundTrip"), ("SLH-DSA, liboqs's API", "sizes"),
               ("SLH-DSA, liboqs's API, its own randomness", "roundTrip"),
               ("harness, ML-KEM, its own randomness", "roundTrip"),
+              ("harness, ML-KEM, seeds for keys", "decapsSeed"),
+              ("harness, ML-KEM, seeds for keys, its own randomness", "decapsSeed"),
               ("harness, ML-DSA, its own randomness", "roundTrip")]
 
 

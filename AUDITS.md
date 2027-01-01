@@ -1568,15 +1568,19 @@ same code as `--audit-kem` / `--audit-dsa`. The harness is untrusted:
 | Could have been assumed | What pq-verify does instead |
 |---|---|
 | The harness follows the protocol | It is checked. Crucible's protocol says `ML_DSA_Sign` takes FIPS 204's M′, but its CIRCL and liboqs harnesses sign M with an empty context. Which one a harness uses is settled against a NIST signature, or by its own verifier if its signer draws its own `rnd`, and only what that convention can carry is sent. |
-| The harness is deterministic | Each operation is asked twice with the same inputs. Two different results make its byte-exact checks not applicable, never passed; a refusal does not. What it makes from its own randomness is checked by round trip: 25 new key pairs, and its own Decaps or Verify has to accept a ciphertext or a signature made with each (`roundTrip`). |
+| The harness is deterministic | Each operation is asked twice with the same inputs. Two different results make its byte-exact checks not applicable, never passed; a refusal does not. What it makes from its own randomness is checked by round trip: 25 new key pairs, and its own Decaps or Verify has to accept a ciphertext or a signature made with each (`roundTrip`). An ML-KEM harness's keys, ciphertexts and shared secrets have to be of FIPS 203's lengths. |
 | An error is the library refusing | Only once the harness has accepted its own fresh signature; otherwise CANNOT VERIFY, since none of its rejections can be scored. |
 | A crash, a hang, a reply that is not the protocol's (unparseable or nested too deep, outputs that are not an object of hex strings, a line over 1 MiB), or "unsupported" for an advertised function is a refusal | Never: CANNOT VERIFY. Scored as a refusal it would have passed every invalid-input check. `tests/fuzz_readers.py` corrupts one reply of a real audit at a time to hold this. |
 | The harness speaks for the library | Unprovable across a process boundary. The harness file is hashed; the library behind it is pinned only by the harness's own build (here, `go.sum`), and the report says a failure can be the harness's wiring. |
 
-Seed-form decapsulation keys (d ‖ z, which FIPS 203 §7.1 permits, as Go's
-`crypto/mlkem` does) are checked as such: keyGen requires the ek byte-exact
-and dk = d ‖ z, and NIST's expanded-key decapsulation cases are not
-applicable rather than failed.
+**Decapsulation keys kept as seeds.** FIPS 203 §7.1 lets a library keep the
+seed d ‖ z in place of the expanded key, as Go's `crypto/mlkem` does. NIST's
+decapsulation vectors and its decapsulation key checks hold expanded keys
+only. They are not applicable, rather than failed, to a library whose own keys
+are seeds, if it refuses every one of NIST's. Its Decaps has to give the shared
+secrets that Wycheproof publishes for seeds instead (`decapsSeed`, 160 to 162
+for each parameter set). If it takes the seed it is sent, keyGen requires the
+ek byte-exact and dk = d ‖ z.
 
 **Every pre-hash function's verifier.** NIST's ML-DSA verification vectors
 hold a valid HashML-DSA signature for only three of the twelve pre-hash
