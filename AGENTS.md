@@ -45,7 +45,10 @@ most often gets wrong. `tests/test_agent_docs.py` holds it to the code.
     (`tests/test_structural_routing.py`);
   - a new Action input: the README's input table
     (`test_readme_documents_every_action_input_and_audit_mode`);
-  - a toolchain pin: its EVIDENCE.md row (`tests/test_toolchain_assertions.py`).
+  - a toolchain pin: its EVIDENCE.md row (`tests/test_toolchain_assertions.py`);
+  - a Python version: `tests.yml`'s and `release.yml`'s matrices, the
+    classifiers, README.md and ARCHITECTURE.md
+    (`tests/test_python_versions.py`).
 - **Workflows.** Actions are pinned by commit SHA, and Action inputs reach shell
   steps through `env:`, never inline. The zizmor job checks both.
 - **Every new check or claim** ships a negative control that fails on its

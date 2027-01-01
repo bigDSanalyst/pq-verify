@@ -688,7 +688,7 @@ structure, not an observation of execution.
 
 Releases are built by `.github/workflows/release.yml` on GitHub's runners, from
 a reviewed commit, after the full suite and all 1566 NIST ACVP vectors pass on
-Python 3.9 through 3.14. Each artifact carries **SLSA build provenance** and an
+Python 3.9 through 3.15. Each artifact carries **SLSA build provenance** and an
 attested **SPDX SBOM**. Check them yourself, trusting nothing this repository
 says:
 
@@ -736,8 +736,8 @@ Third-party audit results, build commands and every planted bug are in
 
 **Minimum (core engines; self-suite checks that need the packages below report as skipped):**
 - Python 3.9+ — **every version of the declared range (3.9, 3.10, 3.11, 3.12,
-  3.13, 3.14) runs the full test suite and all 1566 ACVP vectors in CI.** The floor is
-  3.9 rather than 3.8 because `pq-verify[full]` cannot resolve below it:
+  3.13, 3.14, 3.15) runs the full test suite and all 1566 ACVP vectors in CI.** The
+  floor is 3.9 rather than 3.8 because `pq-verify[full]` cannot resolve below it:
   `kyber-py` and `dilithium-py` both require `>=3.9`. `requires-python` and the
   code are held together mechanically — a module that stops parsing at the
   declared floor fails the suite, and widening the floor fails it too.
