@@ -295,8 +295,9 @@ pq-verify opens the file once, copies it into a memory file while hashing it,
 seals the copy against any further change, and the worker loads the copy. The
 hash and the load are of the same bytes by construction, where the other paths
 hash the file by its path before the run and again after it. The report's
-`artifact.loaded_objects` names the copy (`sealed_copy_of`) and whatever the
-loader mapped with it; `containment` says what `/proc` showed of the worker
+`artifact.loaded_objects` names the copy (`sealed_copy_of`) and whatever else
+the worker had mapped since, once the library was loaded and when the audit
+ended; `containment` says what `/proc` showed of the worker
 before the library was mapped, how the worker ended and what it left behind;
 `fresh` holds the seed its fresh questions came from. A harness audit of
 somebody else's harness has none of this: there the harness is hashed, not

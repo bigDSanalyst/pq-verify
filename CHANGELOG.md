@@ -65,6 +65,36 @@ versioning](https://semver.org/spec/v2.0.0.html).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry
   name it, replacing v2.23.0's.
 
+### Fixed
+
+- **`--audit-contained` could refuse a correct library, or list the wrong
+  files in a `VERIFIED` report.** It told the files its worker had mapped
+  apart by inode number alone, and a number is unique in one filesystem only.
+  The library runs from a sealed memory file. Those are numbered from the
+  start of the machine, and system files on the disk can have low numbers
+  too. Files are now told apart by device, inode number and name.
+  - **A false `CANNOT VERIFY`.** If the sealed copy had the number of a file
+    that the worker maps before it, the audit said that "the library was
+    mapped before pq-verify asked for it". On a virtual machine that had just
+    started, the 38th audit of one library had the dynamic loader's number.
+  - **The wrong name and hash.** If the sealed copy had the number of a
+    library that the audited one uses, `artifact.loaded_objects` could list
+    that library as the sealed copy, with the audited library's sha256, and
+    leave the copy out. On the same machine that was the system's libtasn1.
+  - **A library left out.** If a library that the audited one uses had the
+    number of a file mapped before it, the report did not list it. That takes
+    two filesystems: two temporary ones, for example, or a container image's
+    overlay with its layers on several.
+- **`--audit-contained` was `VERIFIED`, exit 0, without saying what had run,
+  if the library hid it.** A library can make the worker's memory map
+  unreadable (`prctl(PR_SET_DUMPABLE, 0)`) unless pq-verify has
+  `CAP_SYS_PTRACE`. The report then had no `artifact.loaded_objects`, and no
+  word about it. pq-verify now looks for the sealed copy once the library is
+  loaded, and again when the audit ends. If it cannot read the map, or the
+  copy is not in it, the result is `CANNOT VERIFY`, exit 1, with the reason.
+  Findings stand beside it. This is also what shows that the look before the
+  load, which has to find the library not mapped yet, can find it at all.
+
 ## [2.24.0] — 2026-12-16
 
 A release about what pq-verify checks against and where its results land.

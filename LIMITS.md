@@ -118,6 +118,11 @@ do:
   this: the library can make it dumpable again, and without
   `CAP_SYS_PTRACE` pq-verify could not read the memory map of a worker that
   is not, which it confirms containment from.
+- **A library that hides the worker's memory map is not verified.** The
+  filter lets a library make the worker non-dumpable
+  (`prctl(PR_SET_DUMPABLE, 0)`), as one that guards its secrets might. Without
+  `CAP_SYS_PTRACE` pq-verify can then no longer read from `/proc` which files
+  the worker has mapped, and the result is `CANNOT VERIFY`, not a finding.
 - **A filter kill is a finding about the library, not a proof of malice.** A
   library that opens a log file for writing, or a socket to the kernel's
   crypto API, is stopped and reported like any other. Whether that behaviour

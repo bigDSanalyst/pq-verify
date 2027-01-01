@@ -14873,18 +14873,10 @@ def test_a_library_cannot_raise_the_workers_core_limit(tmp_path):
     assert ran.returncode == (-signal.SIGABRT if hard else 0)
 
 
-def _worker_setrlimit(tmp_path, monkeypatch, body):
-    """Run the contained worker with a setrlimit of its own, preloaded: the
-    worker calls it once, to set its core-dump limit to zero."""
-    import shutil, subprocess
+def _worker_preload(monkeypatch, shim):
+    """Run the contained worker with the library `shim` preloaded."""
+    import subprocess
     C = _contained_or_skip()
-    src = tmp_path / "setrlimit.c"
-    src.write_text("#include <errno.h>\nstruct rlimit;\n"
-                   "int setrlimit(int r, const struct rlimit *l)\n"
-                   "{ (void)r; (void)l; " + body + " }\n")
-    shim = tmp_path / "libsetrlimit.so"
-    subprocess.run([shutil.which("cc") or "gcc", "-shared", "-fPIC", "-o", str(shim),
-                    str(src)], check=True, capture_output=True)
     exe, _ = C.worker()
     real = subprocess.Popen
 
@@ -14893,6 +14885,21 @@ def _worker_setrlimit(tmp_path, monkeypatch, body):
             env = dict(env, LD_PRELOAD=str(shim))
         return real(argv, *a, env=env, **kw)
     monkeypatch.setattr(C.subprocess, "Popen", popen)
+
+
+def _worker_setrlimit(tmp_path, monkeypatch, body):
+    """Run the contained worker with a setrlimit of its own, preloaded: the
+    worker calls it once, to set its core-dump limit to zero."""
+    import shutil, subprocess
+    _contained_or_skip()
+    src = tmp_path / "setrlimit.c"
+    src.write_text("#include <errno.h>\nstruct rlimit;\n"
+                   "int setrlimit(int r, const struct rlimit *l)\n"
+                   "{ (void)r; (void)l; " + body + " }\n")
+    shim = tmp_path / "libsetrlimit.so"
+    subprocess.run([shutil.which("cc") or "gcc", "-shared", "-fPIC", "-o", str(shim),
+                    str(src)], check=True, capture_output=True)
+    _worker_preload(monkeypatch, shim)
 
 
 def test_the_worker_stops_if_its_core_limit_cannot_be_set(tmp_path, monkeypatch):
