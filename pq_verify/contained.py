@@ -19,7 +19,8 @@ runs somewhere else, and the audit is the harness audit's
   * Before the library is mapped, the worker gives up its capabilities, sets
     no_new_privs and installs a seccomp filter. pq-verify confirms all three
     from /proc, and that the library is not mapped yet, before it tells the
-    worker to load it.
+    worker to load it; and that it is mapped once it has been loaded, and
+    when the audit ends.
   * NIST's answers are published, and shipped in this package where the
     worker can read them. So the audit also asks fresh questions, from a
     seed drawn for the run (pq_verify.fresh), scored against answers
@@ -52,7 +53,7 @@ import threading
 import time
 
 from .display import shown
-from .harness_audit import DEFAULT_CALL_TIMEOUT, Harness, HarnessDied
+from .harness_audit import DEFAULT_CALL_TIMEOUT, Harness, HarnessDied, _unfinished
 
 FRESH_DEFAULT = 8                   # fresh tests per group
 MAX_LIBRARY = 1 << 30
@@ -174,7 +175,11 @@ class Pinned:
         self.path, self.fd, self.sha256, self.size = path, fd, sha256, size
         self.disk = disk                       # the file's identity when it was read
         st = os.fstat(fd)
-        self.inode = st.st_ino
+        self.mapped_as = (st.st_dev, st.st_ino)     # what _maps() calls it
+
+    def mapped_in(self, files):
+        """Whether the sealed copy is among `files`, as _maps() gives them."""
+        return any(key[:2] == self.mapped_as for key in files)
 
     def rehash(self):
         h, off = hashlib.sha256(), 0
@@ -421,14 +426,25 @@ def _core_limit(pid):
 
 
 def _maps(pid):
-    """{inode: path} of the files mapped into `pid`."""
+    """{(device, inode, name): path} of the files mapped into `pid`.
+
+    An inode number belongs to one filesystem. The sealed copy gets the next
+    number of the kernel's memory filesystem, counted from the start of the
+    machine, and a file the worker maps from the disk can have the same one.
+    Device and inode are not enough either, on an overlay whose layers are on
+    different filesystems: the map gives all of their files the overlay's
+    device. The name is the path without the mark the kernel adds when the
+    file is deleted, so a file keeps its key."""
     files = {}
     with open(f"/proc/{pid}/maps", errors="replace") as fh:
         for line in fh:
             parts = line.split(None, 5)
             if len(parts) < 6 or parts[4] == "0":
                 continue
-            files.setdefault(int(parts[4]), parts[5].rstrip("\n"))
+            major, minor = (int(n, 16) for n in parts[3].split(":"))
+            path = parts[5].rstrip("\n")
+            files.setdefault((os.makedev(major, minor), int(parts[4]),
+                              path.removesuffix(" (deleted)")), path)
     return files
 
 
@@ -468,6 +484,8 @@ class ContainedHarness(Harness):
         self.containment = {}
         self.outside = []           # calls after which a guard had changed
         self.loaded = []            # what the load, and anything after it, mapped
+        self._listed = set()        # the same files, as _maps() names them
+        self.unconfirmed = None     # why that list is not what the worker runs
         self.escapees = []          # processes the worker's tree left behind
         self.killed_by_us = False
         self._closed = False
@@ -476,6 +494,8 @@ class ContainedHarness(Harness):
         argv = [exe, str(pinned.fd), *symbols, *(str(n) for n in sizes)]
         Harness.__init__(self, argv + ([] if use_filter else ["nofilter"]), timeout=timeout)
         self._record_loaded()
+        if self.unconfirmed:
+            self._abandon(self.unconfirmed)
 
     def _spawn(self):
         # An environment of its own: no LD_PRELOAD, no LD_LIBRARY_PATH. The
@@ -512,7 +532,7 @@ class ContainedHarness(Harness):
         # can raise it: a hard limit is raised only with CAP_SYS_RESOURCE.
         c["core_dump_limit"] = ("zero" if core == ("0", "0") else
                                 f"soft {core[0]}, hard {core[1]}" if core else "not shown")
-        c["library_mapped_before_asked"] = self.pinned.inode in before
+        c["library_mapped_before_asked"] = self.pinned.mapped_in(before)
         wrong = []
         if self.use_filter and c["seccomp"] != "filter":
             wrong.append("no seccomp filter is in force in the worker")
@@ -546,18 +566,32 @@ class ContainedHarness(Harness):
 
     def _record_loaded(self):
         """Every file mapped since the worker was told to load: the sealed
-        copy, and what the loader pulled in with it or after it."""
-        if self._before is None or self.proc.poll() is not None:
+        copy, and what the loader pulled in with it or after it.
+
+        The sealed copy has to be there, or `unconfirmed` says why not. The
+        same look found it not mapped before the load, which means nothing if
+        it cannot be found after it; and a library can make the worker's map
+        unreadable (prctl), and with it what else it loaded."""
+        if self._before is None or self.unconfirmed or self.proc.poll() is not None:
             return
+        now, why = {}, "the sealed copy is not among the files the worker has mapped"
         try:
             now = _maps(self.proc.pid)
-        except OSError:
-            return
-        seen = {o["inode"] for o in self.loaded}
-        for inode, path in now.items():
-            if inode in self._before or inode in seen:
+        except OSError as exc:
+            why = (f"the worker's memory map can no longer be read ({exc.strerror}), so "
+                   "what it runs cannot be listed")
+        if not self.pinned.mapped_in(now):
+            try:
+                self.proc.wait(timeout=1)       # one that is exiting has no map: the
+            except subprocess.TimeoutExpired:   # audit will find that it is gone
+                self.unconfirmed = ("containment could not be confirmed once the library "
+                                    f"was loaded: {why}")
+        for key, path in now.items():
+            if key in self._before or key in self._listed:
                 continue
-            if inode == self.pinned.inode:
+            self._listed.add(key)
+            inode = key[1]
+            if key[:2] == self.pinned.mapped_as:
                 self.loaded.append({"path": path, "inode": inode,
                                     "sha256": self.pinned.sha256,
                                     "sealed_copy_of": self.pinned.path})
@@ -565,6 +599,8 @@ class ContainedHarness(Harness):
             digest = None
             try:
                 with open(path, "rb") as fh:
+                    # The inode alone: on such an overlay, stat() gives the
+                    # file another device than the map does.
                     if os.fstat(fh.fileno()).st_ino == inode:
                         h = hashlib.sha256()
                         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -862,4 +898,6 @@ def _finish(result, h, pinned, built, use_filter):
         out.update(verified=verified,
                    status="VERIFIED" if verified else
                    ("FINDINGS PRESENT" if total else "CANNOT VERIFY"))
+    if h is not None and h.unconfirmed and h.unconfirmed not in str(out.get("reason")):
+        out = _unfinished(out, [h.unconfirmed])
     return out
