@@ -29,7 +29,10 @@ versioning](https://semver.org/spec/v2.0.0.html).
   and liboqs's 245/245 per row; the mutant whose σ is 2% low now fails the
   chi-square too.
 - **Python 3.15** in CI's test matrix, the release workflow's and the
-  package's classifiers.
+  package's classifiers. GitHub's build of it has no C implementation of
+  decimal: 3.15 no longer makes one from its own copy of libmpdec unless told
+  to. Nothing in pq-verify needs it, but the curve checks count points more
+  slowly there ([docs/SEA.md](docs/SEA.md#performance)).
 - **A test holds the Python versions that pq-verify names, and those it runs
   on, to the ones its suite runs on** (`tests/test_python_versions.py`): the
   classifiers, the release workflow, README.md and ARCHITECTURE.md, and the

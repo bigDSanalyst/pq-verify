@@ -13160,10 +13160,21 @@ def _poly_mul(a, b):
     return out
 
 
-def test_sea_polynomial_products_agree_with_schoolbook():
+@pytest.mark.parametrize("transform", (True, False), ids=["decimal's transform", "without it"])
+def test_sea_polynomial_products_agree_with_schoolbook(monkeypatch, transform):
     """Kronecker substitution and decimal's number-theoretic transform give
-    schoolbook's products, and Newton reduction schoolbook's remainders."""
+    schoolbook's products, and Newton reduction schoolbook's remainders.
+
+    The transform is in decimal's C implementation, which a Python may not
+    have: 3.15 no longer builds it from a copy of its own by default, and
+    GitHub's has none. Products are then never sent to it, whatever their
+    size; every Python tries that."""
     S = _sea()
+    if transform and not S._HAVE_NTT:
+        pytest.skip("this Python has no C implementation of decimal (_decimal)")
+    sent, real = [], S._mul_ntt
+    monkeypatch.setattr(S, "_HAVE_NTT", transform)
+    monkeypatch.setattr(S, "_mul_ntt", lambda *args: sent.append(args[-1]) or real(*args))
     rng = _random.Random(50)
     for p in (1000003, 2**127 - 1, 2**255 - 19):
         for n in (1, 7, 10, 33, 400, 1300):
@@ -13173,10 +13184,12 @@ def test_sea_polynomial_products_agree_with_schoolbook():
             b[-1] = b[-1] or 1
             ref = S._trim([x % p for x in _poly_mul(a, b)])
             assert S._mul(a, b, p) == ref, (p, n)
-            assert S._mul_ntt(a, b, p, n) == ref, (p, n)
+            if transform:
+                assert real(a, b, p, n) == ref, (p, n)
             assert S._mul(a, a, p) == S._mul(a, list(a), p)
             K = [rng.randrange(p) for _ in range(n + 3)] + [1]
             assert S._Mod(K, p).reduce(S._mul(a, b, p)) == S._divmod(ref, K, p)[1], (p, n)
+    assert bool(sent) is transform      # the largest products reach it, or nothing does
 
 
 def test_sea_canonical_modular_polynomials_are_the_hauptmodul_relations():

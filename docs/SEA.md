@@ -81,6 +81,8 @@ They are multiplied by Kronecker substitution, packing each into one
 integer. Past 2¹⁹ bits per operand, the packing is in base 10, and
 decimal's number-theoretic transform does the multiplication, in a context
 whose precision holds the whole product and in which any rounding raises.
+That transform is in decimal's C implementation. A Python built without it
+multiplies its own integers at every size ([Performance](#performance)).
 Remainders modulo a fixed polynomial use its reversed inverse, computed once
 by Newton's method.
 
@@ -189,6 +191,10 @@ would be slow.
 power sums. P-256 took 58 s to count, with 20 Elkies primes up to 181 and 16
 Atkin primes, and 14 s to check, on one core. secp128r1 takes 4 s and 1 s,
 P-192 36 s and 7 s, and a random 320-bit curve 198 s and 50 s.
+
+A Python without decimal's C implementation, such as GitHub's build of 3.15,
+finds the same orders more slowly: on a faster machine, P-256 took 68 s to
+count instead of 44 s, and P-192 28 s instead of 20 s.
 
 ## Limits
 
