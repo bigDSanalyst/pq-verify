@@ -503,8 +503,18 @@ apply to what that makes. The library's own verifier, which NIST's vectors do
 check, then has to accept its signatures (stage `roundTrip`): through each
 signing interface that it can also verify, 25 of them, on messages of 0 to
 13,824 bytes or on an external μ, each under a new key pair of the library's,
-none of which may come twice. That shows that the signatures are valid, not
-that the randomness in them is good.
+none of which may come twice. It has to refuse each of them for another
+message. That shows that the signatures are valid, not that the randomness in
+them is good.
+
+What signer and verifier get wrong alike passes a round trip. So wherever a
+library cannot be given all of NIST's signing and verification cases for an
+interface, its verifier also has to accept NIST's own signatures, from the
+signing vectors (stage `sigGenVerify`). Those vectors leave out the public
+key, and pq-verify computes it from the signing key. NIST's verification
+vectors are not enough for this: they hold three valid signatures for each
+interface, none of the pure ones with an empty context, and for three of the
+twelve pre-hash functions only.
 
 <!-- vendor-audits-dsa:begin -->
 | Library | Commit | Sets | keyGen | sigGen int / pure / pre-hash / μ | sigVer int / pure / pre-hash / μ | Every pre-hash verifies | Wycheproof verify / sign / length | Accumulated | Constant time | Not applicable | Mutants caught | Result |
@@ -1569,6 +1579,7 @@ same code as `--audit-kem` / `--audit-dsa`. The harness is untrusted:
 |---|---|
 | The harness follows the protocol | It is checked. Crucible's protocol says `ML_DSA_Sign` takes FIPS 204's M′, but its CIRCL and liboqs harnesses sign M with an empty context. Which one a harness uses is settled against a NIST signature, or by its own verifier if its signer draws its own `rnd`, and only what that convention can carry is sent. |
 | The harness is deterministic | Each operation is asked twice with the same inputs. Two different results make its byte-exact checks not applicable, never passed; a refusal does not. What it makes from its own randomness is checked by round trip: 25 new key pairs, and its own Decaps or Verify has to accept a ciphertext or a signature made with each (`roundTrip`). An ML-KEM harness's keys, ciphertexts and shared secrets have to be of FIPS 203's lengths. |
+| Sign and Verify are not wrong in the same way | Where NIST's ML-DSA cases cannot all be sent, because Sign draws its own `rnd` or the harness carries no context, Verify also has to accept NIST's own signatures, from the signing vectors (`sigGenVerify`): 90, or the two that have no context. CIRCL's harness carries none. With a Verify that looked at the first KiB of a message only, it was `VERIFIED` before. |
 | An error is the library refusing | Only once the harness has accepted its own fresh signature; otherwise CANNOT VERIFY, since none of its rejections can be scored. |
 | A crash, a hang, a reply that is not the protocol's (unparseable or nested too deep, outputs that are not an object of hex strings, a line over 1 MiB), or "unsupported" for an advertised function is a refusal | Never: CANNOT VERIFY. Scored as a refusal it would have passed every invalid-input check. `tests/fuzz_readers.py` corrupts one reply of a real audit at a time to hold this. |
 | The harness speaks for the library | Unprovable across a process boundary. The harness file is hashed; the library behind it is pinned only by the harness's own build (here, `go.sum`), and the report says a failure can be the harness's wiring. |
@@ -1606,9 +1617,9 @@ against the jar pinned by sha256:
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-KEM-512 | **VERIFIED** | 1,489/1,489 | 0 |
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-KEM-768 | **VERIFIED** | 1,500/1,500 | 0 |
 | Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-KEM-1024 | **VERIFIED** | 1,766/1,766 | 0 |
-| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-44 | **VERIFIED** | 274/274 | 210 |
-| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-65 | **VERIFIED** | 313/313 | 220 |
-| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-87 | **VERIFIED** | 335/335 | 220 |
+| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-44 | **VERIFIED** | 276/276 | 210 |
+| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-65 | **VERIFIED** | 315/315 | 220 |
+| Cloudflare CIRCL v1.6.3 (pinned by the harness's go.sum) (`harnesses/circl`) | ML-DSA-87 | **VERIFIED** | 337/337 | 220 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-512 | **VERIFIED** | 1,489/1,489 | 0 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-768 | **VERIFIED** | 1,500/1,500 | 0 |
 | Bouncy Castle bcprov-jdk18on 1.86 (Maven Central jar, pinned by sha256) (`pq_verify/harness/bouncycastle`) | ML-KEM-1024 | **VERIFIED** | 1,766/1,766 | 0 |

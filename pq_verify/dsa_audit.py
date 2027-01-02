@@ -7,6 +7,13 @@ compiled code with every pinned NIST ACVP ML-DSA vector for one parameter set
     keyGen         NIST seed            -> vendor pk, sk      byte-exact
     sigGen*        NIST sk, M, ctx, rnd -> vendor signature   byte-exact
     sigVer*        NIST pk, M, ctx, sig -> vendor verdict     = NIST testPassed
+    sigGenVerify   NIST's signatures, from the sigGen vectors, which the
+                   library's verifier has to accept: wherever NIST's vectors for
+                   an interface cannot all be given to the library, because it
+                   draws its own rnd, or takes no context. NIST's sigVer vectors
+                   hold three valid signatures for each interface, and none of
+                   the pure ones has an empty context. What a library's signer
+                   and verifier get wrong alike would go unseen
     preHashVerify  for each of the twelve pre-hash functions FIPS 204 approves,
                    the library's own HashML-DSA verifier accepts a signature the
                    library made with it. NIST's sigVer vectors hold a valid
@@ -15,7 +22,8 @@ compiled code with every pinned NIST ACVP ML-DSA vector for one parameter set
                    passes them all; their sigGen vectors cover all twelve, so a
                    wrong signer fails there
     roundTrip      for a library that draws its own randomness (see Randomness):
-                   its key pairs match and its signatures verify
+                   its key pairs match, and its signatures verify, each for its
+                   own message only
     sigVerify      Wycheproof verify vectors (malleated hints, bad norms, ...)
     sigGen (edge)  Wycheproof sign vectors, incl. inputs that must be refused
     edgeLength     wrong-length signatures, where the API takes a length
@@ -96,7 +104,7 @@ _LEVEL_TOKENS = {'ML-DSA-44': ('44', 'dilithium2'), 'ML-DSA-65': ('65', 'dilithi
 
 STAGES = ('keyGen',
           'sigGenInternal', 'sigGenPure', 'sigGenPreHash', 'sigGenMu',
-          'sigVerInternal', 'sigVerPure', 'sigVerPreHash', 'sigVerMu')
+          'sigVerInternal', 'sigVerPure', 'sigVerPreHash', 'sigVerMu', 'sigGenVerify')
 EDGE_STAGES = ('sigVerify', 'sigGen', 'edgeLength')
 
 # Entry points by role, matched as a suffix of the lowercased symbol.
@@ -765,7 +773,37 @@ def run_acvp(v, load):
                     skip(stage, str(ex))
                     continue
                 rec(stage, ok, why, t['tcId'])
+
+    # sigGenVerify. Those vectors leave the public key out; the signing key
+    # determines it.
+    from .ct_dsa import public_key
+    stages = _verified_too(v, na)
+    p, e = load('ML-DSA-sigGen-FIPS204')
+    exp = {str(t['tcId']): t for g in e['testGroups'] for t in g['tests']}
+    for g in p['testGroups']:
+        if g.get('parameterSet') != v.param_set or _route('sigGen', g)[0] not in stages:
+            continue
+        for t in g['tests']:
+            signed = dict(t, signature=exp[str(t['tcId'])]['signature'],
+                          pk=public_key(v.param_set, bytes.fromhex(t['sk'])).hex())
+            try:
+                ok, why = _one(v, 'sigVer', _verifier(_route('sigGen', g)[1]), g, signed,
+                               {'testPassed': True}, PREHASH)
+            except NotApplicable:       # as it was to the signer
+                continue
+            rec('sigGenVerify', ok, why, t['tcId'])
     return tally, na, failures
+
+
+def _verifier(op):
+    return op.replace('sign', 'verify')
+
+
+def _verified_too(v, na):
+    """The sigGen stages whose signatures v's verifier is given as well
+    (sigGenVerify, see the module docstring)."""
+    return {stage for stage, op in _ROUTES.values() if op != _verifier(op)
+            and (stage in na or stage.replace('Gen', 'Ver') in na) and v.via(_verifier(op))}
 
 
 def _one(v, mode, op, g, t, ref, PREHASH):
@@ -841,6 +879,8 @@ def require_stages(v, tally, na, also=()):
     run, which is not the same as not applying."""
     from . import coverage
     expected = _expected_stages(v) | set(also)
+    if _verified_too(v, na):
+        expected.add('sigGenVerify')
     if 'preHashVerify' in expected and na.get('preHashVerify', (0, None))[1] == _NO_KEY_PAIR:
         del na['preHashVerify']               # not run, which require() now says
     coverage.require(tally, expected, na)
@@ -917,9 +957,9 @@ def round_trips(own, keypair, tally, na, failures):
     or the harness adapter for a harness that ignores the randomness it is
     given. For each signing interface own has with a verifier, 25 new key
     pairs (NIST's `keypair`, where own makes none), and with each a signature
-    that own has to accept. The messages are of 0 to 13,824 bytes; the
-    contexts, where own takes one, of 0 to 255. Returns the entry points
-    whose results were checked."""
+    that own has to accept, and to refuse for a message with another last
+    byte. The messages are of 0 to 13,824 bytes; the contexts, where own takes
+    one, of 0 to 255. Returns the entry points whose results were checked."""
     stage, makes_keys = 'roundTrip', own.via('keygen')
     if not makes_keys and keypair is None:
         return []                           # no key to sign with: not run
@@ -927,8 +967,14 @@ def round_trips(own, keypair, tally, na, failures):
     signers, unchecked = [], []
 
     def refused(i, mu):
-        """Why own does not accept what it made itself, or None."""
-        m, ctx = text[:i ** 3], text[:min(11 * i, 255)]
+        """What is wrong with what own made, or None."""
+        def signed(sign, verify, m, *ctx):
+            sig = sign(m, *ctx, bytes(32), sk)
+            if not verify(m, *ctx, sig, pk):
+                return "rejected its own signature"
+            other = m[:-1] + bytes([m[-1] ^ 1]) if m else b'm'
+            return "accepted its signature for another message" if (
+                verify(other, *ctx, sig, pk)) else None
         try:
             pk, sk = own.keygen(bytes([i, mu]) * 16) if makes_keys else keypair
             if pk in seen:
@@ -936,17 +982,14 @@ def round_trips(own, keypair, tally, na, failures):
             if makes_keys:
                 seen.add(pk)
             if mu:
-                m = text[i:i + 64]
-                ok = own.verify_mu(m, own.sign_mu(m, bytes(32), sk), pk)
-            else:
-                try:
-                    sig = own.sign_pure(m, ctx, bytes(32), sk)
-                    ok = own.verify_pure(m, ctx, sig, pk)
-                except NotApplicable:       # no context can be passed
-                    ok = own.verify_pure(m, b'', own.sign_pure(m, b'', bytes(32), sk), pk)
+                return signed(own.sign_mu, own.verify_mu, text[i:i + 64])
+            m, pure = text[:i ** 3], (own.sign_pure, own.verify_pure)
+            try:
+                return signed(*pure, m, text[:min(11 * i, 255)])
+            except NotApplicable:           # no context can be passed
+                return signed(*pure, m, b'')
         except VendorError as ex:
             return f"refused: {ex}"
-        return None if ok else "rejected its own signature"
     for mu, sign, verify in ((0, 'sign_pure', 'verify_pure'), (1, 'sign_mu', 'verify_mu')):
         if not own.via(sign):
             continue
@@ -1131,6 +1174,8 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
         print("=" * 68)
 
     tally, na, failures = run_acvp(v, load)
+    via['sigGenVerify'] = " / ".join(sorted({via[s.replace('Gen', 'Ver')]
+                                             for s in _verified_too(v, na)}))
     keypair = nist_keypair(load, param_set)
     run_prehash_round_trips(v, keypair, tally, na, failures)
     if 'preHashVerify' in tally:

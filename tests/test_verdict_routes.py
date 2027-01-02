@@ -61,7 +61,7 @@ _ROUTES = {
         "sigGenInternal sigVerInternal sigGenMu sigVerMu edge:edgeLength"),
     "ML-DSA, its own randomness": (
         "--audit-dsa", "ML-DSA-65",
-        "sigVerPure roundTrip edge:sigVerify edge:edgeLength ct:keyGen ct:sign",
+        "sigVerPure sigGenVerify roundTrip edge:sigVerify edge:edgeLength ct:keyGen ct:sign",
         "keyGen sigGenInternal sigGenPure sigGenPreHash sigGenMu sigVerInternal "
         "sigVerPreHash sigVerMu preHashVerify edge:sigGen accumulated"),
     "SLH-DSA": (
@@ -119,10 +119,16 @@ _ROUTES = {
         "sigGenMu sigVerMu"),
     "harness, ML-DSA, its own randomness": (
         "--audit-harness", "ML-DSA-44",
-        "sigVerInternal sigVerPure sigVerPreHash preHashVerify roundTrip edge:sigVerify "
-        "edge:edgeLength",
+        "sigVerInternal sigVerPure sigVerPreHash sigGenVerify preHashVerify roundTrip "
+        "edge:sigVerify edge:edgeLength",
         "keyGen sigGenInternal sigGenPure sigGenPreHash sigGenMu sigVerMu edge:sigGen "
         "accumulated"),
+    "harness, ML-DSA, without a context": (
+        "--audit-harness", "ML-DSA-44",
+        "keyGen sigGenPure sigVerPure sigGenVerify edge:sigVerify edge:sigGen "
+        "edge:edgeLength accumulated",
+        "sigGenInternal sigGenPreHash sigGenMu sigVerInternal sigVerPreHash sigVerMu "
+        "preHashVerify"),
     "contained": (
         "--audit-contained", "ML-KEM-512",
         "keyGen encaps decaps ekCheck dkCheck edgeValid edgeEk edgeDk accumulated "
@@ -144,7 +150,8 @@ _HARNESS = {"harness, ML-KEM": ("", "no-ek-check"),
             "harness, ML-KEM, seeds for keys": ("seed-dk", None),
             "harness, ML-KEM, seeds for keys, its own randomness": ("seed-dk own", None),
             "harness, ML-DSA": ("", "repeated-hint"),
-            "harness, ML-DSA, its own randomness": ("none own", "first-kib own")}
+            "harness, ML-DSA, its own randomness": ("none own", "first-kib own"),
+            "harness, ML-DSA, without a context": ("external", None)}
 _KEEP = []                                  # the shims' callbacks
 
 
@@ -404,12 +411,16 @@ def test_an_audit_that_verifies_reports_the_outcome_of_every_stage(tmp_path, qui
 # first has not got.
 _REQUIRED = [(r, s) for r in (*_FLAGS, "harness, ML-DSA") for s in _names(_ROUTES[r][2])]
 _REQUIRED += [("ML-DSA, mldsa-native's API", "preHashVerify"),
-              ("ML-DSA, its own randomness", "roundTrip"), ("SLH-DSA, liboqs's API", "sizes"),
+              ("ML-DSA, its own randomness", "roundTrip"),
+              ("ML-DSA, its own randomness", "sigGenVerify"),
+              ("SLH-DSA, liboqs's API", "sizes"),
               ("SLH-DSA, liboqs's API, its own randomness", "roundTrip"),
               ("harness, ML-KEM, its own randomness", "roundTrip"),
               ("harness, ML-KEM, seeds for keys", "decapsSeed"),
               ("harness, ML-KEM, seeds for keys, its own randomness", "decapsSeed"),
-              ("harness, ML-DSA, its own randomness", "roundTrip")]
+              ("harness, ML-DSA, its own randomness", "roundTrip"),
+              ("harness, ML-DSA, its own randomness", "sigGenVerify"),
+              ("harness, ML-DSA, without a context", "sigGenVerify")]
 
 
 @pytest.mark.parametrize("route, stage", _REQUIRED, ids=[f"{r}: {s}" for r, s in _REQUIRED])

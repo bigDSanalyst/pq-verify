@@ -388,10 +388,10 @@ def test_a_signer_with_no_verifier_is_not_said_to_be_checked(tmp_path):
         25, f"no entry point verifies what {native}signature_extmu signs"]
 
 
-def _round_trips(tmp_path, sign=lambda m: m, **shim):
+def _round_trips(tmp_path, sign=lambda m: m, verify=lambda m: m, **shim):
     """round_trips() over a library whose signatures are hashes of what it is
     handed: (the stage's result, its failures, each message signed). `sign`
-    says what of a message the signer covers."""
+    and `verify` say what of a message the signer and the verifier cover."""
     from pq_verify import dsa_audit
     signed = []
 
@@ -400,7 +400,7 @@ def _round_trips(tmp_path, sign=lambda m: m, **shim):
         return _hashed(3309, sk[:1952], sign(m))
     so, keep = _shipped(
         tmp_path, keypair=lambda seed: (_hashed(1952, seed), _hashed(1952, seed) + bytes(2080)),
-        sign=signature, verify=lambda pk, m, sig: sig == _hashed(3309, pk, m), **shim)
+        sign=signature, verify=lambda pk, m, sig: sig == _hashed(3309, pk, verify(m)), **shim)
     tally, na, failures = {}, {}, []
     dsa_audit.round_trips(dsa_audit.VendorDSA(so, "ML-DSA-65").drawing(), None, tally, na,
                           failures)
@@ -420,6 +420,7 @@ def test_each_signing_interface_is_asked_over_messages_and_contexts_of_all_sizes
     assert (result, failures, len(signed)) == ((50, 50), [], 50)
     pure, mu = signed[:25], signed[25:]
     assert {m[0] for m in pure} == {0} and {len(m[2:]) for m in mu} == {64}
+    assert all(m[2:] == bytes(range(m[2], m[2] + 64)) for m in mu)      # and no byte after it
     contexts = [m[1] for m in pure]
     assert (min(contexts), max(contexts)) == (0, 255)
     sizes = [len(m) - 2 - m[1] for m in pure]

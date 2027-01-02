@@ -269,8 +269,10 @@ no special build, because its own hook (`OQS_randombytes_custom_algorithm`)
 supplies NIST's seeds, and pq-verify hands the hook back when it is done. In a
 build with neither, key generation or signing that only draws its own
 randomness cannot be held to NIST's answers, so what it makes has to pass the
-library's own verifier, which is held to them (`roundTrip`). `--audit-slhdsa`
-does the same for a liboqs that does not export its hook.
+library's own verifier, which is held to them (`roundTrip`). That verifier has
+to accept NIST's own signatures as well (`sigGenVerify`), since a round trip
+does not show what signer and verifier get wrong alike. `--audit-slhdsa` has
+the round trips too, for a liboqs that does not export its hook.
 
 Each pinned library also carries **mutants**, one planted bug each, which CI
 requires the audit to fail. Two of them, a verifier that accepts a repeated

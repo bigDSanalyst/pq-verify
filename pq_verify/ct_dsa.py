@@ -21,6 +21,7 @@ attempt, and its value wherever the public key and signature determine it.
 Any memcheck report is a finding, wherever it is: there is no function-level
 exemption.
 """
+import functools
 import hashlib
 import os
 import shutil
@@ -40,11 +41,11 @@ Q = 8380417
 # polynomial; g1, g2 = gamma1, gamma2.
 SETS = {
     "ML-DSA-44": dict(k=4, l=4, pk=1312, sk=2560, sig=2420, ctilde=32, w1=192,
-                      tau=39, g1=1 << 17, g2=(Q - 1) // 88),
+                      eta=2, tau=39, g1=1 << 17, g2=(Q - 1) // 88),
     "ML-DSA-65": dict(k=6, l=5, pk=1952, sk=4032, sig=3309, ctilde=48, w1=128,
-                      tau=49, g1=1 << 19, g2=(Q - 1) // 32),
+                      eta=4, tau=49, g1=1 << 19, g2=(Q - 1) // 32),
     "ML-DSA-87": dict(k=8, l=7, pk=2592, sk=4896, sig=4627, ctilde=64, w1=128,
-                      tau=60, g1=1 << 19, g2=(Q - 1) // 32),
+                      eta=2, tau=60, g1=1 << 19, g2=(Q - 1) // 32),
 }
 PRE = b"\x00\x00"           # pure ML-DSA, empty context: M' = 0 || 0 || M
 FLAGS = {"&z_invalid", "&w0_invalid", "&h_invalid"}
@@ -272,6 +273,29 @@ def _sample_in_ball(ctilde, tau):
         else:
             return c
         n *= 2
+
+
+@functools.lru_cache(maxsize=None)
+def public_key(param_set, sk):
+    """The public key of the expanded signing key `sk`, which holds rho, s1 and
+    s2: rho, and the high bits of t = A*s1 + s2. It holds the public key's hash
+    as well, which has to be this one's: ValueError if it is not."""
+    P = SETS[param_set]
+    k, ell, n = P["k"], P["l"], 96 if P["eta"] == 2 else 128      # bytes of a polynomial
+    if len(sk) != P["sk"]:
+        raise ValueError(f"not an expanded {param_set} signing key: {len(sk)} bytes")
+    s = [[P["eta"] - x for x in _unpack(sk[i:i + n], n // 32)]
+         for i in range(128, 128 + n * (ell + k), n)]
+    s1h, pk = [_ntt(f) for f in s[:ell]], sk[:32]
+    for r in range(k):
+        rows = [_rej_ntt_poly(sk[:32] + bytes([j, r])) for j in range(ell)]
+        t = _intt([sum(a[i] * b[i] for a, b in zip(rows, s1h)) % Q for i in range(256)])
+        t1 = [((x + e) % Q + 4095) >> 13 for x, e in zip(t, s[ell + r])]
+        pk += sum(x << 10 * i for i, x in enumerate(t1)).to_bytes(320, "little")
+    if hashlib.shake_256(pk).digest(64) != sk[64:128]:
+        raise ValueError(f"not an expanded {param_set} signing key: it does not hold the "
+                         f"hash of its public key")
+    return pk
 
 
 def w0_public(pk, sig, w1_packed, P):

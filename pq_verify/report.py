@@ -813,6 +813,7 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
             what = ("Wycheproof edge cases handled as specified" if k.startswith("edge:")
                     else "pre-hash round trips verify" if k == "preHashVerify"
                     else "signatures from its own randomness verify" if k == "roundTrip"
+                    else "signatures of NIST's verify" if k == "sigGenVerify"
                     else "verdicts match NIST" if k.startswith("sigVer")
                     else "outputs match NIST byte-for-byte")
             if k.startswith("edge:"):

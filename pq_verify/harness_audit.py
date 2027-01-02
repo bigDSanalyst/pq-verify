@@ -35,7 +35,7 @@ library; pq-verify hashes the harness executable, not the library behind
 it, and a failure can sit in the harness's wiring as well as in the library.
 The report says both.
 
-Four rules keep a harness from producing a false pass:
+Five rules keep a harness from producing a false pass:
   * A harness that crashes, hangs, breaks the protocol, or answers
     "unsupported" for a function it advertised ends the audit: CANNOT
     VERIFY. It is never read as the library refusing an input -- which, for
@@ -50,6 +50,10 @@ Four rules keep a harness from producing a false pass:
     checked all the same, by the operation published answers do score (stage
     roundTrip): its own key pairs have to open what it encapsulates to them,
     to the same shared secret, and its own signatures have to verify.
+  * Signer and verifier may be wrong alike. Where NIST's ML-DSA cases cannot
+    all be sent, because the signer draws its own rnd or the harness carries no
+    context, the verifier has to accept NIST's own signatures as well (stage
+    sigGenVerify).
   * A library that keeps its decapsulation keys as seeds is not known by its
     refusals alone. NIST's keys, which are expanded, do not apply to it only
     if its own are 64 bytes, its Decaps takes a published seed, and it refuses

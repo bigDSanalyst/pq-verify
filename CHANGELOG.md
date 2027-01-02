@@ -215,6 +215,26 @@ versioning](https://semver.org/spec/v2.0.0.html).
   besides, so the round trips above would not find them either. What the
   harness makes now has to be of FIPS 203's lengths. No result in AUDITS.md is
   one of these.
+- **`--audit-harness` and `--audit-dsa` could be `VERIFIED` for an ML-DSA
+  library whose Verify is wrong, alone or in the same way as its Sign**, if it
+  could not be given all of NIST's vectors. Those for verification hold three
+  valid signatures for each interface: none of the pure ones has an empty
+  context, and the pre-hash ones name three of the twelve hash functions. The
+  rest was left to the library's own Sign.
+  - **If it takes no context**, as through Crucible's harness for CIRCL: a
+    Verify that looked at the first KiB of a message only, or refused a longer
+    one. With that fault planted, CIRCL's ML-DSA-65 was `VERIFIED`, 313/313.
+    `--audit-harness` in 2.11.0 to 2.24.0, `--audit-dsa` in 2.22.0 to 2.24.0.
+  - **If its Sign draws its own `rnd`:** a Sign and a Verify that both had the
+    wrong identifier for one of nine of the twelve hash functions.
+    `--audit-harness` in 2.11.0 to 2.24.0.
+
+  Now Verify also has to accept NIST's own signatures, those of the signing
+  vectors: all 90, or the two that have no context (stage `sigGenVerify`).
+  Those vectors leave out the public key, so pq-verify computes it from the
+  signing key. And a round trip's signature has to be refused for another
+  message. CIRCL's three ML-DSA rows in AUDITS.md have two checks more, and
+  pass them. How long the messages are is in LIMITS.md.
 - **`--audit-contained` could refuse a correct library, or list the wrong
   files in a `VERIFIED` report.** It told the files its worker had mapped
   apart by inode number alone, and a number is unique in one filesystem only.

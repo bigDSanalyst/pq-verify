@@ -266,6 +266,10 @@
               2,
               2
             ],
+            "sigGenVerify": [
+              2,
+              2
+            ],
             "edge:sigVerify": [
               166,
               166
@@ -300,6 +304,10 @@
               1,
               1
             ],
+            "sigGenVerify": [
+              2,
+              2
+            ],
             "edge:sigVerify": [
               196,
               196
@@ -333,6 +341,10 @@
             "sigVerPure": [
               1,
               1
+            ],
+            "sigGenVerify": [
+              2,
+              2
             ],
             "edge:sigVerify": [
               227,
