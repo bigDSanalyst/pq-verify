@@ -799,6 +799,7 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
         if v[0] != v[1]:
             what = ("Wycheproof edge cases handled as specified" if k.startswith("edge:")
                     else "pre-hash round trips verify" if k == "preHashVerify"
+                    else "signatures from its own randomness verify" if k == "roundTrip"
                     else "verdicts match NIST" if k.startswith("sigVer")
                     else "outputs match NIST byte-for-byte")
             if k.startswith("edge:"):
@@ -831,7 +832,7 @@ def to_json_dsa(result, artifact=None, param_set=None, library=None, reason=None
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
     doc["scope"] = _scope(t, result.get("not_applicable_total", 0),
-                          na_why="the library exports no entry point for them",
+                          na_why="no entry point of this build can be given them",
                           **_not_run_stages(result))
     # The randomness checks are outside the stages: a finding there is one,
     # whatever the stages say.

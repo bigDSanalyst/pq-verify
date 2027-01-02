@@ -14,6 +14,8 @@ compiled code with every pinned NIST ACVP ML-DSA vector for one parameter set
                    set, so a verifier that encodes one of the other nine wrongly
                    passes them all; their sigGen vectors cover all twelve, so a
                    wrong signer fails there
+    roundTrip      for a library that draws its own randomness (see Randomness):
+                   its key pairs match and its signatures verify
     sigVerify      Wycheproof verify vectors (malleated hints, bad norms, ...)
     sigGen (edge)  Wycheproof sign vectors, incl. inputs that must be refused
     edgeLength     wrong-length signatures, where the API takes a length
@@ -34,6 +36,14 @@ byte-exactly:
     pq-verify queue NIST's bytes before each call. The harness also reports
     a call that draws more randomness than FIPS 204 calls for, or less.
 Never ship a build linked with the harness: it is deterministic by design.
+A build as it ships often has neither: its keypair() and signature() draw
+from the system. NIST's answers do not apply to what they make, so keyGen and
+sigGen are not applicable; but the library exports them, and a verdict that
+left them out would say nothing about the signatures its users make. They are
+called as they are, and the library's own verifier, which NIST's sigVer
+vectors score, has to accept each signature under the key pair it was made
+with (roundTrip). That shows the signatures are valid, not that the
+randomness in them is good.
 
 Three calling conventions are recognised, by symbol name:
   pqcrystals    pq-crystals/dilithium ref and PQClean: signatures carry a
@@ -67,6 +77,7 @@ mldsa-native's own API for each backend, and binding OQS_* symbols with
 mldsa-native's argument order would test nothing. A binding that mixes
 liboqs's public API with any other entry point is refused.
 """
+import copy as _copy
 import ctypes as _ct
 import os as _os
 import re as _re
@@ -260,6 +271,20 @@ class _OQSRNG:
         return len(self.q)
 
 
+class _OwnRandomness:
+    """In place of the harness, for functions that draw their own randomness:
+    nothing is served to them, and nothing they draw is measured."""
+
+    def queue(self, data):
+        pass
+
+    def overrun(self):
+        return 0
+
+    def unused(self):
+        return 0
+
+
 class VendorDSA:
     """One parameter set of a vendor ML-DSA library, behind FIPS 204's
     algorithms. Methods raise NotApplicable when no entry point can express
@@ -384,6 +409,29 @@ class VendorDSA:
         role = self.via(op)
         return self.sym.get(role) if role else None
 
+    def drawing(self):
+        """This library called as its users call it: with nothing serving its
+        randomness, so that the functions that draw their own have a route."""
+        own = _copy.copy(self)
+        own._rng = _OwnRandomness()
+        own._fn = dict(self._fn, rng=own._rng)
+        return own
+
+    def unseeded(self):
+        """The operations the library exports only in a form that draws its
+        own randomness: those NIST's vectors have no route to."""
+        own = self.drawing()
+        return [op for op in ('keygen', 'sign_pure', 'sign_mu')
+                if own.via(op) and not self.via(op)]
+
+    def _unseeded_why(self, op, missing):
+        """Why `op` has no route: an entry point that draws its own
+        randomness, by name, or none at all."""
+        if op in self.unseeded():
+            return (f"{self.drawing().entry(op)} draws its own randomness, and the library "
+                    f"is not linked with pq-verify's randomness harness")
+        return missing
+
     # ---- randomness --------------------------------------------------------
 
     def _queue(self, data):
@@ -417,8 +465,7 @@ class VendorDSA:
             rc = self._fn['keypair_seed'](pk, sk, _buf(seed))
             exact = True
         else:
-            raise NotApplicable("no keypair_internal(seed), and keypair() is not "
-                                "linked with pq-verify's randomness harness")
+            raise NotApplicable(self._unseeded_why("keygen", "no key-generation entry point"))
         if rc != 0:
             raise VendorError(f"keypair returned {rc}")
         if not exact:
@@ -465,7 +512,7 @@ class VendorDSA:
                                     "for signature_internal")
             return self.sign_internal(bytes([0, len(ctx)]) + ctx, m, rnd, sk)
         if role is None:
-            raise NotApplicable("no pure signing entry point")
+            raise NotApplicable(self._unseeded_why("sign_pure", "no pure signing entry point"))
         sig, siglen = self._sig_out()
         if self.abi == 'oqs' and role == 'sign' and ctx:
             raise NotApplicable("OQS_SIG_*_sign takes no context; a non-empty one "
@@ -533,7 +580,7 @@ class VendorDSA:
             rc = self._fn[role](sig, *sl, _buf(mu), _ct.c_size_t(len(mu)), _buf(b''),
                                 _ct.c_size_t(0), _buf(rnd), _buf(sk), _ct.c_int(1))
             return self._finish(rc, sig, siglen, not v1)
-        raise NotApplicable("no external-mu signing entry point")
+        raise NotApplicable(self._unseeded_why("sign_mu", "no external-mu signing entry point"))
 
     def _sig_arg(self, sig):
         """A signature argument. A fixed-size API reads sig_n bytes, so a
@@ -778,6 +825,8 @@ def _expected_stages(v):
                 stages.add(stage)
     if has_key and v.via('verify_prehash') == 'verify_prehash' and v.via('sign_prehash'):
         stages.add('preHashVerify')
+    if v.unseeded():
+        stages.add('roundTrip')
     return stages
 
 
@@ -845,6 +894,68 @@ def round_trip_prehashes(v, keypair, tally, na, failures):
                              'detail': why})
     if t:
         tally[stage] = (p, t)
+
+
+ROUND_TRIPS = 25                # as many as NIST has key-generation cases per set
+
+
+def round_trips(own, keypair, tally, na, failures):
+    """roundTrip (see the module docstring), through `own`: VendorDSA.drawing(),
+    or the harness adapter for a harness that ignores the randomness it is
+    given. For each signing interface own has with a verifier, 25 new key
+    pairs (NIST's `keypair`, where own makes none), and with each a signature
+    that own has to accept. The messages are of 0 to 13,824 bytes; the
+    contexts, where own takes one, of 0 to 255. Returns the entry points
+    whose results were checked."""
+    stage, makes_keys = 'roundTrip', own.via('keygen')
+    if not makes_keys and keypair is None:
+        return []                           # no key to sign with: not run
+    text, seen, p, t = bytes(range(256)) * 54, set(), 0, 0
+    signers, unchecked = [], []
+
+    def refused(i, mu):
+        """Why own does not accept what it made itself, or None."""
+        m, ctx = text[:i ** 3], text[:min(11 * i, 255)]
+        try:
+            pk, sk = own.keygen(bytes([i, mu]) * 16) if makes_keys else keypair
+            if pk in seen:
+                return "a key pair it had returned before"
+            if makes_keys:
+                seen.add(pk)
+            if mu:
+                m = text[i:i + 64]
+                ok = own.verify_mu(m, own.sign_mu(m, bytes(32), sk), pk)
+            else:
+                try:
+                    sig = own.sign_pure(m, ctx, bytes(32), sk)
+                    ok = own.verify_pure(m, ctx, sig, pk)
+                except NotApplicable:       # no context can be passed
+                    ok = own.verify_pure(m, b'', own.sign_pure(m, b'', bytes(32), sk), pk)
+        except VendorError as ex:
+            return f"refused: {ex}"
+        return None if ok else "rejected its own signature"
+    for mu, sign, verify in ((0, 'sign_pure', 'verify_pure'), (1, 'sign_mu', 'verify_mu')):
+        if not own.via(sign):
+            continue
+        if not own.via(verify):
+            unchecked.append(own.entry(sign))
+            continue
+        signers.append(own.entry(sign))
+        for i in range(ROUND_TRIPS):
+            why = refused(i, mu)
+            p, t = p + (why is None), t + 1
+            if why and len(failures) < 50:
+                failures.append({'stage': stage, 'detail': why, 'case': f"key pair {i + 1}, "
+                                 + ("an external mu" if mu else f"a {i ** 3}-byte message")})
+    if not signers:
+        na[stage] = (ROUND_TRIPS, "no signing entry point with a verifier to check it: "
+                                  "what the library makes from its own randomness is not "
+                                  "checked")
+        return []
+    tally[stage] = (p, t)
+    if unchecked:
+        na[stage] = (ROUND_TRIPS, f"no entry point verifies what {unchecked[0]} signs")
+    return ([own.entry('keygen')] if makes_keys else []) + signers
 
 
 def run_accumulated(v, param_set, n, tally, na):
@@ -1000,15 +1111,19 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
         _rng = ("liboqs's OQS_randombytes_custom_algorithm hook: randomised APIs audited"
                 if isinstance(v._rng, _OQSRNG) else
                 "pqv_randombytes linked: randomised APIs audited" if v.has('rng') else
-                "not linked: seed-taking APIs only")
+                "not linked: seed-taking APIs against NIST's answers, the rest by round trip"
+                if v.unseeded() else "not linked: seed-taking APIs only")
         print(f"  harness : {_rng}")
         print(f"  vectors : {_vector_label(_local, *dirs)}")
         print("=" * 68)
 
     tally, na, failures = run_acvp(v, load)
-    run_prehash_round_trips(v, nist_keypair(load, param_set), tally, na, failures)
+    keypair = nist_keypair(load, param_set)
+    run_prehash_round_trips(v, keypair, tally, na, failures)
     if 'preHashVerify' in tally:
         via['preHashVerify'] = f"{v.entry('sign_prehash')} / {v.entry('verify_prehash')}"
+    if v.unseeded():
+        via['roundTrip'] = " / ".join(round_trips(v.drawing(), keypair, tally, na, failures))
 
     edge_res = None
     if edge:
@@ -1083,6 +1198,15 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
         if 'preHashVerify' in na:
             c, why = na['preHashVerify']
             print(f"  n/a   preHashVerify   {c} check(s): {why}")
+        if coverage.NOT_RUN + 'roundTrip' in tally:
+            print("  FAIL  roundTrip       no round trip ran: not checked")
+        if 'roundTrip' in tally:
+            p, t = tally['roundTrip']
+            print(f"  {'PASS' if p == t else 'FAIL'}  roundTrip       {p}/{t}   via "
+                  f"{via['roundTrip']}")
+        if 'roundTrip' in na:
+            c, why = na['roundTrip']
+            print(f"  n/a   roundTrip       {c} check(s): {why}")
         if edge_res is not None:
             print(f"  edge cases: {edge_res['vectors']}")
             for s in EDGE_STAGES:
@@ -1091,7 +1215,8 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
                     print(f"  {'PASS' if p == t else 'FAIL'}  edge:{s:10s} {p}/{t}")
             if edge_res.get('not_applicable'):
                 print(f"  n/a   edge        {edge_res['not_applicable']} vector(s) the API "
-                      f"cannot express (fixed-size or out-of-range arguments)")
+                      f"cannot express (fixed-size or out-of-range arguments"
+                      + (", or a seed or rnd it draws itself)" if v.unseeded() else ")"))
         if acc_res:
             print(f"  {'PASS' if acc_res['ok'] else 'FAIL'}  accumulated     "
                   f"{int(acc_res['ok'])}/1   {acc_res['detail']}")

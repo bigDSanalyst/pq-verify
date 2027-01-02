@@ -47,6 +47,11 @@ _ROUTES = {
         "keyGen sigGenPure sigGenPreHash sigVerPure sigVerPreHash preHashVerify "
         "edge:sigVerify edge:sigGen accumulated ct:keyGen ct:sign",
         "sigGenInternal sigVerInternal sigGenMu sigVerMu edge:edgeLength"),
+    "ML-DSA, its own randomness": (
+        "--audit-dsa", "ML-DSA-65",
+        "sigVerPure roundTrip edge:sigVerify edge:edgeLength ct:keyGen ct:sign",
+        "keyGen sigGenInternal sigGenPure sigGenPreHash sigGenMu sigVerInternal "
+        "sigVerPreHash sigVerMu preHashVerify edge:sigGen accumulated"),
     "SLH-DSA": (
         "--audit-slhdsa", "SLH-DSA-SHA2-128f",
         "keyGen keyGenRBG sigGenInternal sigGenPure sigGenPreHash sigVerInternal "
@@ -58,6 +63,11 @@ _ROUTES = {
         "keyGenRBG sigGenInternal sigGenPure sigGenPreHash sigVerInternal sigVerPure "
         "sigVerPreHash preHashVerify contextLength sizes",
         "keyGen unknownPreHash rbgFailure"),
+    "SLH-DSA, liboqs's API, its own randomness": (
+        "--audit-slhdsa", "SLH-DSA-SHA2-128f",
+        "sigGenInternal sigVerInternal sigVerPure sigVerPreHash preHashVerify roundTrip "
+        "contextLength sizes",
+        "keyGen keyGenRBG sigGenPure sigGenPreHash unknownPreHash rbgFailure"),
 }
 _FLAGS = {"ML-KEM": "--audit-kem", "ML-DSA": "--audit-dsa", "SLH-DSA": "--audit-slhdsa"}
 _KEEP = []                                  # the ML-DSA shims' callbacks
@@ -87,15 +97,20 @@ def _library(tmp_path, route, faulty=False, **shim):
         return so
     if route.startswith("ML-DSA"):
         pytest.importorskip("dilithium_py")
-        native = "mldsa-native" in route
+        if "own randomness" in route:
+            shim = dict(source="mldsa_pqclean_shim.c", harness=False,
+                        flags=("-DPQVTEST_AS_SHIPPED",))
+        elif "mldsa-native" in route:
+            shim = dict(source="mldsa_native_shim.c")
         so, keep = _dsa_shim(
             tmp_path, keypair=_dilithium("key_derive"), sign=_dilithium("_sign_internal"),
-            verify=(lambda *a: True) if faulty else _dilithium("_verify_internal"),
-            source="mldsa_native_shim.c" if native else "mldsa_shim.c", **shim)
+            verify=(lambda *a: True) if faulty else _dilithium("_verify_internal"), **shim)
         _KEEP.append(keep)
         return so
     if "liboqs" in route:
         shim["shim"] = "slhdsa_oqs_shim.c"
+    if "own randomness" in route:
+        shim["flags"] = ("-DPQVTEST_NO_HOOK", *shim.get("flags", ()))
     so = _slhdsa_oracle(tmp_path, accept_all=faulty, **shim)
     _IN_PROCESS_SHIMS.add(so)
     return so
@@ -126,7 +141,9 @@ def quick(monkeypatch):
         "findings": {"keyGen": [], "sign": []}, "policy": "stand-in", "divisions": {},
         "coverage": dict.fromkeys(("native_calls", "memcheck_calls", "memcheck_attempts",
                                    "hint_rejections"), 1)}))
-    monkeypatch.setattr(accumulated, "run_dsa", lambda v, ps, n: (True, "stand-in"))
+    # it takes its keys from seeds, as the real one does
+    monkeypatch.setattr(accumulated, "run_dsa",
+                        lambda v, ps, n: v.keygen(bytes(32)) and (True, "stand-in"))
     monkeypatch.setattr(edge, "dsa_cases", _a_few(edge.dsa_cases, 4))
 
 
@@ -180,7 +197,9 @@ def test_an_audit_that_verifies_reports_the_outcome_of_every_stage(tmp_path, qui
 # Every stage of each route; of the second API of a scheme, only what the
 # first has not got.
 _REQUIRED = [(r, s) for r in ("ML-KEM", "ML-DSA", "SLH-DSA") for s in _ROUTES[r][2].split()]
-_REQUIRED += [("ML-DSA, mldsa-native's API", "preHashVerify"), ("SLH-DSA, liboqs's API", "sizes")]
+_REQUIRED += [("ML-DSA, mldsa-native's API", "preHashVerify"),
+              ("ML-DSA, its own randomness", "roundTrip"), ("SLH-DSA, liboqs's API", "sizes"),
+              ("SLH-DSA, liboqs's API, its own randomness", "roundTrip")]
 
 
 @pytest.mark.parametrize("route, stage", _REQUIRED, ids=[f"{r}: {s}" for r, s in _REQUIRED])

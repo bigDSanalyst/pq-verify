@@ -176,6 +176,33 @@ about the library is claimed.
 
 ## Within a covered scheme
 
+- **One form of each operation.** A library often has key generation,
+  encapsulation or signing twice: a function that takes the randomness as an
+  argument, and the one applications call, which draws it. NIST's answers
+  need the first. `--audit-kem` and `--audit-contained` call
+  `keypair_derand`, `enc_derand` and `dec`, never `keypair()` and `enc()`.
+  `--audit-dsa` calls `keypair()` and `signature()` through liboqs's API and
+  in a build linked with pq-verify's randomness harness; in any other,
+  `keypair_internal` and `signature_internal`, where it has them. The report
+  names what was called (`symbols`, and `via` for ML-DSA). A fault only in
+  the form that was not called goes unseen, and so does any fault in the
+  random generator behind it.
+- **Randomness of its own.** If a library (ML-DSA, and for SLH-DSA a liboqs
+  that does not export its randomness hook) or a harness gives no way to hand
+  it the randomness, NIST's answers do not apply to what it makes. Its own
+  Decaps or Verify has to accept that instead (`roundTrip`): 25 key pairs (37
+  for SLH-DSA), with a ciphertext or a signature each. That shows they are
+  valid and that no key pair came twice.
+  - It does not show that the randomness is good, or that keys are made as
+    FIPS 203 or 204 says: an ML-DSA library whose secret vectors are all zero
+    passes, and so does one that counts where it should draw randomness.
+  - For SLH-DSA, liboqs's internal verifier, which takes FIPS 205's encoded
+    message M′ from pq-verify, has to accept the signature too. If the
+    library does not export `slh_verify_internal` either, a pre-hash function
+    or an empty context that signer and verifier get wrong alike goes unseen,
+    unless NIST has a valid signature for it: for each parameter set it has
+    one for two of the twelve pre-hash functions, and for an empty context in
+    three of the twelve sets.
 - **FN-DSA (draft).** Verification is checked against pinned vectors and
   malformed inputs. A library's signatures are checked for validity under
   pq-verify's verifier, with no nonce reused, not byte for byte: signing is

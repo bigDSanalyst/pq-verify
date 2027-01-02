@@ -262,10 +262,12 @@ class VendorKEM:
         return ss.raw
 
 
-def _kem_lengths_ok(backend, kind, args, param_set):
-    """Can this input be put to a fixed-buffer C entry point at all?"""
+def _kem_case_applies(backend, kind, args, expected, param_set):
+    """Can this case be put to the backend at all? Not one the backend says it
+    cannot be held to, and not an input of another length to a fixed-buffer C
+    entry point."""
     accepts = getattr(backend, "accepts", None)
-    if accepts is not None and not accepts(kind, args):
+    if accepts is not None and not accepts(kind, args, expected):
         return False
     if not backend.fixed_buffers:
         return True
@@ -338,7 +340,7 @@ def run_kem(backend, param_set, max_failures=20):
     stages = {s: [0, 0] for s in KEM_STAGES}
     failures, na = [], dict.fromkeys(KEM_STAGES, 0)
     for stage, cid, flags, kind, args, expected in kem_cases(param_set):
-        if not _kem_lengths_ok(backend, kind, args, param_set):
+        if not _kem_case_applies(backend, kind, args, expected, param_set):
             na[stage] += 1
             continue
         ok, why = _run_kem_case(backend, kind, args, expected)

@@ -44,11 +44,15 @@ Three rules keep a harness from producing a false pass:
     unparseable or too deeply nested, outputs that are not an object of hex
     strings, or a line over MAX_REPLY_BYTES.
   * Determinism is tested, not assumed. Crucible's harnesses differ: some
-    ignore the seed. Each operation is asked twice with the same inputs; a
-    byte-exact check the harness cannot be held to is not applicable, with
-    the reason, never a pass.
+    ignore the seed. Each operation is asked twice with the same inputs. Two
+    different results, and nothing else, make its byte-exact checks not
+    applicable, with the reason, never a pass. What such a harness makes is
+    checked all the same, by the operation NIST's vectors do score (stage
+    roundTrip): its own key pairs have to open what it encapsulates to them,
+    to the same shared secret, and its own signatures have to verify.
   * An "error" reply is a refusal, as a nonzero return is for a C library.
 """
+import copy as _copy
 import json as _json
 import os as _os
 import queue as _queue
@@ -249,11 +253,19 @@ class HarnessKEM:
         self.h = h
         self.ps = int(param_set.rsplit("-", 1)[1])
         self.seed_dk = False        # dk kept as the 64-byte seed d || z
+        self.exact_keygen = True    # held to the answer for the seed it is given
+        self.exact_encaps = True
 
-    def accepts(self, kind, args):
-        """Edge cases this library can be handed: a seed-form library takes
-        no expanded decapsulation key."""
-        return not (self.seed_dk and kind == "decaps" and len(args[0]) != 64)
+    def accepts(self, kind, args, expected):
+        """Edge cases this library can be handed. A seed-form library takes no
+        expanded decapsulation key. One that draws its own randomness has no
+        answer to compare with for a seed it ignores; that it refuses an
+        invalid key takes no seed, and is asked."""
+        if kind == "decaps":
+            return not (self.seed_dk and len(args[0]) != 64)
+        if kind == "encaps":
+            return self.exact_encaps or expected is None
+        return self.exact_keygen    # the rest start from a seed
 
     def keygen(self, d, z):
         o = self.h.call("ML_KEM_KeyGen", {"randomness": d + z}, {"param_set": self.ps})
@@ -271,10 +283,13 @@ class HarnessKEM:
 
 
 def _deterministic(f, *args):
+    """False only if two calls with the same inputs gave two results: that is
+    what excuses a harness from NIST's answers. A refusal is no result, and
+    what the harness refuses is scored against them."""
     try:
         return f(*args) == f(*args)
     except Refused:
-        return False
+        return True
 
 
 def fresh_kem_sets(param_set, seed, count):
@@ -294,7 +309,7 @@ def fresh_kem_sets(param_set, seed, count):
 
 def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
     """`fresh` is (seed, tests per group) or None."""
-    from .edge import run_kem as edge_kem, kem_cases
+    from .edge import run_kem as edge_kem
     h.need("ML_KEM_KeyGen", "ML_KEM_Encaps", "ML_KEM_Decaps")
     b = HarnessKEM(h, param_set)
     # A harness that hands its inputs to fixed-size C buffers (pq-verify's own
@@ -314,23 +329,37 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
 
     kg = load("ML-KEM-keyGen-FIPS203", "internalProjection.json")
     ed = load("ML-KEM-encapDecap-FIPS203", "internalProjection.json")
-    t0 = next(t for g in kg["testGroups"] if g.get("parameterSet") == param_set
-              for t in g["tests"])
-    d0, z0 = bytes.fromhex(t0["d"]), bytes.fromhex(t0["z"])
+    d0, z0 = bytes(range(32)), bytes(range(32, 64))
     try:
         ek0, dk0 = b.keygen(d0, z0)
     except Refused as exc:
         raise HarnessDied(f"the harness refuses {param_set} key generation "
                           f"({exc}); nothing can be checked") from None
     det_kg = _deterministic(b.keygen, d0, z0)
+    # Asked with a key of NIST's: one of the harness's own may be wrong, and
+    # its refusal would say nothing about randomness.
+    ek1, m1 = next(((bytes.fromhex(t["ek"]), bytes.fromhex(t["m"]))
+                    for g in ed["testGroups"] if g.get("parameterSet") == param_set
+                    and g.get("function") == "encapsulation" for t in g["tests"]),
+                   (ek0, bytes(32)))
+    det_en = _deterministic(b.encaps, ek1, m1)
+    # A harness may wrap a library whose API takes no seed, and NIST's answers
+    # then do not apply to what it makes. pq-verify's contained worker wraps
+    # nothing: it calls the derandomised functions themselves, which take the
+    # seed as an argument and the expanded decapsulation key. A library that
+    # ignores its seed there is wrong, as --audit-kem finds it, and nothing it
+    # answers makes a check not applicable.
+    derandomised = bool(getattr(h, "derandomised", False))
+    b.exact_keygen = det_kg or derandomised
+    b.exact_encaps = det_en or derandomised
+    exact = b.exact_keygen and b.exact_encaps
     # FIPS 203 §7.1 lets an implementation keep the decapsulation key as its
     # seed d || z (Go's crypto/mlkem and BoringSSL do). NIST's decapsulation
     # vectors carry only the expanded key, which such a library cannot take.
-    b.seed_dk = dk0 == d0 + z0
+    b.seed_dk = dk0 == d0 + z0 and not derandomised
     why_seed = ("the library keeps decapsulation keys in seed form (d || z, FIPS 203 "
                 "§7.1); NIST's decapsulation vectors carry only the expanded key")
-    det_en = _deterministic(b.encaps, ek0, bytes(32))
-    why_kg = "the harness ignores the key-generation randomness (two calls, two keys)"
+    why_kg = "the harness ignores the key-generation randomness (two calls, two results)"
     why_en = "the harness ignores the encapsulation randomness (two calls, two results)"
 
     def vectors(kg, ed, pre="", ref="NIST"):
@@ -338,7 +367,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
             if g.get("parameterSet") != param_set:
                 continue
             for t in g["tests"]:
-                if not det_kg:
+                if not b.exact_keygen:
                     skip(pre + "keyGen", why_kg)
                     continue
                 try:
@@ -358,7 +387,7 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
             for t in g["tests"]:
                 case = f"tcId {t['tcId']}"
                 if fn == "encapsulation":
-                    if not det_en:
+                    if not b.exact_encaps:
                         skip(pre + "encaps", why_en)
                         continue
                     try:
@@ -398,6 +427,8 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
                         "accepted an invalid key" if accepted else "refused a valid key")
 
     vectors(kg, ed)
+    if not exact:
+        _kem_round_trips(b, param_set, rec)
     if fresh:
         # Inputs nobody has seen, answers computed here and now: a library
         # that looks NIST's published answers up has nothing to look up.
@@ -416,21 +447,21 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
             if exc.missing:
                 DEGRADED["deps"].append(exc.missing)
 
-    edge_res = None
     if edge:
-        if det_kg and det_en:
-            edge_res = edge_kem(b, param_set)
-            for stage, (p, t) in edge_res["stages"].items():
-                tally[stage] = (p, t)
-            failures.extend({"stage": f["stage"], "case": f["case"], "detail": f["detail"]}
-                            for f in edge_res["failures"][:20])
-        else:
-            n = len(kem_cases(param_set))
-            na["edge"] = (n, "the edge cases need deterministic key generation and "
-                             "encapsulation, which this harness does not provide")
+        res = edge_kem(b, param_set)
+        for stage, (p, t) in res["stages"].items():
+            tally[stage] = (p, t)
+        failures.extend({"stage": f["stage"], "case": f["case"], "detail": f["detail"]}
+                        for f in res["failures"][:20])
+        if res["not_applicable"]:
+            why = [why_seed] if b.seed_dk else []
+            if not exact:
+                why.append("cases whose seed or randomness this harness ignores")
+            na["edge"] = (res["not_applicable"],
+                          "; ".join(why) or "inputs this harness cannot be handed")
     if accumulated:
         from . import accumulated as _acc
-        if not (det_kg and det_en):
+        if not exact:
             na["accumulated"] = (1, "CCTV accumulated vectors need deterministic key "
                                     "generation and encapsulation")
         else:
@@ -439,11 +470,39 @@ def run_kem(h, param_set, load, edge=True, accumulated=0, fresh=None):
             if not ok:
                 failures.append({"stage": "accumulated", "case": f"{accumulated} cases",
                                  "detail": why})
-    if edge_res and edge_res.get("not_applicable"):
-        na["edge"] = (edge_res["not_applicable"], why_seed if b.seed_dk else
-                      "inputs this harness cannot be handed")
     return tally, na, failures, {"keyGen": det_kg, "encaps": det_en,
                                  "seed_form_dk": b.seed_dk}
+
+
+def _kem_round_trips(b, param_set, rec):
+    """Stage roundTrip: what a harness makes from randomness of its own.
+
+    NIST's vectors say nothing about those keys, ciphertexts and shared
+    secrets. They do score Decaps, so Decaps scores them: 25 new key pairs, a
+    ciphertext for each, and the shared secret out of it again, each of FIPS
+    203's length."""
+    from .core import _KEM_SIZES
+    from .dsa_audit import ROUND_TRIPS
+    ek_n, _, ct_n = _KEM_SIZES[param_set][:3]
+    seen = set()
+
+    def refused(i):
+        """Why Decaps does not agree with what the harness made, or None."""
+        try:
+            ek, dk = b.keygen(bytes([i, 0]) * 16, bytes([i, 1]) * 16)
+            c, K = b.encaps(ek, bytes([i, 2]) * 16)
+            back = b.decaps(dk, c)
+        except Refused as exc:
+            return f"refused its own key or ciphertext: {exc}"
+        if (len(ek), len(c), len(K)) != (ek_n, ct_n, 32):
+            return "an ek, c or K that is not of FIPS 203's length"
+        if ek in seen:
+            return "a key pair it had returned before"
+        seen.add(ek)
+        return None if back == K else "Decaps(dk, c) is not the K that Encaps(ek) gave with c"
+    for i in range(ROUND_TRIPS):
+        why = refused(i)
+        rec("roundTrip", why is None, f"key pair and ciphertext {i + 1}", why)
 
 
 def _ct_len(param_set):
@@ -472,8 +531,19 @@ class HarnessDSA:
 
     def detect_convention(self, load):
         """Sign one NIST deterministic, pure, empty-context case both ways and
-        keep the convention whose signature is NIST's. Neither: keep M', the
-        protocol's, and let the vectors report the failures."""
+        keep the convention whose signature is NIST's. A signer that draws its
+        own rnd never returns NIST's, so its verifier is asked instead: of
+        Wycheproof's valid signatures on M with an empty context, it takes one
+        as a signature on M' or on M. Neither: keep M', the protocol's, and
+        let the vectors report the failures."""
+        if not self.det_sign:
+            from .edge import dsa_cases
+            pk, m, sig = next(args[:3] for _, _, _, kind, args, valid
+                              in dsa_cases(self.param_set)
+                              if kind == "verify" and valid and not args[3])
+            if not self._verify(pk, b"\x00\x00" + m, sig) and self._verify(pk, m, sig):
+                self.convention = "M, empty context"
+            return self.convention
         p = load("ML-DSA-sigGen-FIPS204", "prompt.json")
         e = load("ML-DSA-sigGen-FIPS204", "expectedResults.json")
         exp = {str(t["tcId"]): t for g in e["testGroups"] for t in g["tests"]}
@@ -504,7 +574,10 @@ class HarnessDSA:
         except Refused as exc:
             raise HarnessDied(f"the harness refuses {self.param_set} key generation "
                               f"({exc}); nothing can be checked") from None
-        self.det_keygen = (pk1, sk) == self._keygen(seed)
+        try:
+            self.det_keygen = (pk1, sk) == self._keygen(seed)
+        except Refused:             # no second result: held to NIST's answers
+            pass
         m, rnd = b"\x00\x00pq-verify", bytes(32)
         try:
             sig = self._sign(sk, m, rnd)
@@ -529,6 +602,15 @@ class HarnessDSA:
     def entry(self, op):
         return {"keygen": "ML_DSA_KeyGen", "sign_mu": None, "verify_mu": None}.get(
             op, "ML_DSA_Sign" if op.startswith("sign") else "ML_DSA_Verify")
+
+    via = entry             # an operation's route is the protocol's function
+
+    def drawing(self):
+        """This harness asked for a key pair or a signature, not for NIST's:
+        one that ignores the randomness it is given can be asked too."""
+        own = _copy.copy(self)
+        own.det_keygen = own.det_sign = True
+        return own
 
     def _keygen(self, seed):
         o = self.h.call("ML_DSA_KeyGen", {"seed": seed}, {"param_set": self.ps})
@@ -560,7 +642,8 @@ class HarnessDSA:
         if len(seed) != 32:
             raise self.NA(f"the protocol takes a 32-byte seed, not {len(seed)}")
         if not self.det_keygen:
-            raise self.NA("the harness ignores the key-generation seed (two calls, two keys)")
+            raise self.NA("the harness ignores the key-generation seed (two calls, two "
+                          "results)")
         try:
             return self._keygen(seed)
         except Refused as exc:
@@ -643,10 +726,15 @@ def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
     # (pq-verify's Bouncy Castle harness does, for SHA2-512), and nothing
     # tells pq-verify which, so each of the twelve is signed and verified
     # through it. Under the "M, empty context" convention none can be sent.
-    from .dsa_audit import nist_keypair, round_trip_prehashes
-    round_trip_prehashes(v, nist_keypair(lambda d: (load(d, "prompt.json"),
-                                                    load(d, "expectedResults.json")),
-                                         param_set), tally, na, failures)
+    # A round trip takes any signature that verifies, so a signer that draws
+    # its own rnd can be asked too.
+    from .dsa_audit import nist_keypair, round_trip_prehashes, round_trips
+    own = v.drawing()
+    keypair = nist_keypair(lambda d: (load(d, "prompt.json"),
+                                      load(d, "expectedResults.json")), param_set)
+    round_trip_prehashes(own, keypair, tally, na, failures)
+    if not (v.det_keygen and v.det_sign):
+        round_trips(own, keypair, tally, na, failures)
     if edge:
         res = edge_dsa(v, param_set)
         for stage, (p, t) in res["stages"].items():
@@ -822,9 +910,13 @@ def _result(base, tally, na, failures, det, calls):
     if det.get("seed_form_dk"):
         notes.append("the library keeps decapsulation keys in seed form (d || z)")
     for k in ("keyGen", "encaps", "sign"):
-        if det.get(k) is False:
+        if det.get(k) is False and k in tally:
+            notes.append(f"the library's {k} ignores the seed it is given (two calls, two "
+                         f"results), so its answers cannot be NIST's")
+        elif det.get(k) is False:
             notes.append(f"the harness's {k} ignores its randomness input; byte-exact "
-                         f"{k} checks are not applicable")
+                         f"{k} checks are not applicable, and what it makes is checked by "
+                         f"round trip instead (roundTrip)")
     return dict(base, verified=verified, status=status, passed=p_all, total=t_all,
                 detail=tally, not_applicable={k: list(x) for k, x in na.items()},
                 not_applicable_total=na_all, failures=failures, deterministic=det,

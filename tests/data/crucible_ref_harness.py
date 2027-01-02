@@ -1,11 +1,15 @@
 """A Crucible-protocol harness over kyber-py and dilithium-py, for tests.
 
-    python crucible_ref_harness.py [FAULT]
+    python crucible_ref_harness.py [FAULT [own]]
 
-FAULT plants one defect so pq-verify's harness audit can be shown to catch
-it (or to refuse to score it):
+With "own", KeyGen, Encaps and Sign draw their own randomness and ignore what
+they are sent, as a harness must over a library with no seeded API. FAULT
+plants one defect so pq-verify's harness audit can be shown to catch it (or
+to refuse to score it):
+  none           no defect, for "own" alone
   no-ek-check    Encaps accepts an encapsulation key with a coefficient >= q
   seedless       KeyGen ignores its seed (as some real harnesses do)
+  own-m          ML_KEM_Encaps ignores the randomness it is sent
   external       ML_DSA_Sign and ML_DSA_Verify both treat "message" as M with
                  an empty context (FIPS 204 external), as Crucible's CIRCL and
                  liboqs harnesses do, instead of the protocol's M'
@@ -24,6 +28,15 @@ it (or to refuse to score it):
                  strictly increasing ones)
   prehash-oid    ML_DSA_Verify reads a HashML-DSA M' naming SHA3-512 as if it
                  named SHA2-512 (both 64-byte digests); signing is right
+  zero-K         Encaps returns an all-zero shared secret
+  lax-ek         Encaps checks every coefficient of an encapsulation key but
+                 the last
+  first-kib      ML_DSA_Sign signs the first 1,024 bytes of a longer message
+  wrong-dk       every fourth key pair KeyGen returns has another's secret key
+  two-keys       KeyGen returns the same two key pairs, in turn
+  used-seed      KeyGen refuses a seed it has been sent before
+  bad-ek         ML_KEM_KeyGen returns an encapsulation key that Encaps has to
+                 refuse: its last coefficient is not below q
 """
 import json
 import os
@@ -34,6 +47,8 @@ from kyber_py.ml_kem import ML_KEM_512, ML_KEM_768, ML_KEM_1024
 from dilithium_py.ml_dsa import ML_DSA_44, ML_DSA_65, ML_DSA_87
 
 FAULT = sys.argv[1] if len(sys.argv) > 1 else ""
+OWN = sys.argv[2:] == ["own"]
+SEEDS = []                                          # those KeyGen has been sent
 KEM = {512: ML_KEM_512, 768: ML_KEM_768, 1024: ML_KEM_1024}
 DSA = {44: ML_DSA_44, 65: ML_DSA_65, 87: ML_DSA_87}
 HASH_OID = bytes.fromhex("06096086480165030402")    # DER prefix of NIST's hash OIDs
@@ -80,14 +95,30 @@ def out(obj):
 def handle(req):
     fn, i, p = req["function"], {k: bytes.fromhex(v) for k, v in req["inputs"].items()}, \
         req.get("params", {})
+    sent = {k: v for k, v in i.items() if k in ("randomness", "seed", "rnd")}
+    if fn.endswith("KeyGen"):
+        if FAULT == "used-seed" and sent in SEEDS:
+            raise ValueError("this seed has been used")
+        SEEDS.append(sent)
+    if OWN:
+        i.update({k: os.urandom(len(v)) for k, v in sent.items()})
+    if FAULT == "two-keys" and fn.endswith("KeyGen"):
+        i.update({k: bytes([len(SEEDS) % 2]) * len(v) for k, v in sent.items()})
+    other = FAULT == "wrong-dk" and len(SEEDS) % 4 == 0
     if fn == "ML_KEM_KeyGen":
         r = os.urandom(64) if FAULT == "seedless" else i["randomness"]
         ek, dk = KEM[p["param_set"]]._keygen_internal(r[:32], r[32:])
+        if other:
+            dk = KEM[p["param_set"]]._keygen_internal(bytes(32), bytes(32))[1]
+        if FAULT == "bad-ek":
+            ek = ek[:-33] + b"\xff" + ek[-32:]
         return {"ek": ek, "dk": r if FAULT == "seed-dk" else dk}
     if fn == "ML_KEM_Encaps":
         kem = KEM_BY_EK.get(len(i["ek"]))
         if kem is None:
             raise ValueError("bad ek length")
+        if FAULT == "own-m":
+            i["randomness"] = os.urandom(32)
         if FAULT == "no-ek-check":
             # A lax decoder: reduce every 12-bit coefficient mod q and go on,
             # as a library without FIPS 203's modulus check does.
@@ -98,10 +129,13 @@ def handle(req):
             K, r = kem._G(i["randomness"] + kem._H(ek))
             c = kem._k_pke_encrypt(reduced, i["randomness"], r)
         else:
-            K, c = kem._encaps_internal(i["ek"], i["randomness"])
+            ek, n = i["ek"], len(i["ek"]) - 32
+            if FAULT == "lax-ek" and ek[n - 2] >> 4 | ek[n - 1] << 4 >= 3329:
+                ek = ek[:n - 2] + bytes([ek[n - 2] & 15, 0]) + ek[n:]
+            K, c = kem._encaps_internal(ek, i["randomness"])
         if FAULT == "rare-encaps" and c[0] == 0 and c[1] < 8:
             K = bytes([K[0] ^ 1]) + K[1:]
-        return {"c": c, "K": K}
+        return {"c": c, "K": bytes(32) if FAULT == "zero-K" else K}
     if fn == "ML_KEM_Decaps":
         if FAULT == "lie-unsupported":
             return None
@@ -118,6 +152,8 @@ def handle(req):
     if fn == "ML_DSA_KeyGen":
         seed = os.urandom(32) if FAULT == "seedless" else i["seed"]
         pk, sk = DSA[p["param_set"]]._keygen_internal(seed)
+        if other:
+            sk = DSA[p["param_set"]]._keygen_internal(bytes(32))[1]
         return {"pk": pk, "sk": sk}
     if fn == "ML_DSA_Sign":
         dsa = DSA_BY_SK.get(len(i["sk"]))
@@ -125,6 +161,7 @@ def handle(req):
             raise ValueError("bad sk length")
         m = (b"\x00\x00" + i["message"]) if FAULT in ("external", "external-sign") \
             else i["message"]
+        m = m[:1024] if FAULT == "first-kib" else m
         return {"signature": dsa._sign_internal(i["sk"], m, i["rnd"])}
     if fn == "ML_DSA_Verify":
         dsa = DSA_BY_PK.get(len(i["pk"]))

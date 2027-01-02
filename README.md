@@ -563,9 +563,10 @@ So is Bouncy Castle's Java provider, through pq-verify's own harness
 API users call and names the jar it loaded, with its sha256; CI pins that jar
 by sha256 and plants five bugs in its sources, all caught
 ([AUDITS.md](https://github.com/bigDSanalyst/pq-verify/blob/main/AUDITS.md#bouncy-castle-java-through-pq-verifys-harness)).
-A harness is untrusted: its message convention is settled against NIST, its
-determinism is tested, and a crash, or a reply that is not the protocol's, is
-CANNOT VERIFY, never a refusal. The
+A harness is untrusted: its message convention is found out, not assumed, its
+determinism is tested, what it makes from randomness of its own has to pass
+its own Decaps or Verify, and a crash, or a reply that is not the protocol's,
+is CANNOT VERIFY, never a refusal. The
 library behind a harness is not hashed, and the report says so
 ([AUDITS.md](https://github.com/bigDSanalyst/pq-verify/blob/main/AUDITS.md#any-language-through-crucible-protocol-harnesses)).
 

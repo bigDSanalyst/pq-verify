@@ -82,6 +82,55 @@ versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Four audits were `VERIFIED`, exit 0, for faulty key generation,
+  encapsulation or signing that drew its own randomness.** NIST's vectors hand
+  an implementation its randomness and compare what it makes of it. If it took
+  none, or ignored it, those checks were not applicable, and the audits did
+  not look at what it made.
+  - **`--audit-dsa`**, for a library as it ships, without pq-verify's
+    randomness harness. PQClean's ML-DSA-44 was `VERIFIED`, 191/191 with 293
+    not applicable, and still was with a signer that covered only the first 64
+    bytes of the message, or a public key that was not the secret key's. The
+    report's reason was that the library had "no pure signing entry point".
+  - **`--audit-slhdsa`**, for a liboqs that does not export its randomness
+    hook: one linked with an export list, for example. Such a build of liboqs
+    0.16.0 was `VERIFIED`, 97/97 with 96 not applicable, and still was with a
+    signer that covered only the first 64 bytes of the message, or a
+    `keypair()` that always returned the same key pair.
+  - **`--audit-harness`**, for a harness that ignores the randomness it is
+    sent, as some of Crucible's do. Such a harness was `VERIFIED` with ML-KEM
+    shared secrets of zeros, or with ML-DSA signatures over part of the
+    message. It was asked none of Wycheproof's and CCTV's ML-KEM edge cases
+    either.
+  - **`--audit-contained`**, for a library whose functions ignore the
+    randomness they are given. `--audit-kem` reports findings for it.
+
+  Now the implementation's own Decaps or Verify, which NIST's vectors do
+  check, has to accept what it makes: 25 new key pairs, with a ciphertext or a
+  signature each, and no key pair twice (stage `roundTrip`). For SLH-DSA there
+  is one more for each of the twelve pre-hash algorithms, and liboqs's
+  internal verifier, where it is exported, has to accept each signature too,
+  over the message that FIPS 205 says is signed. A contained library is held
+  to NIST's answers, as by `--audit-kem`. A harness is asked every ML-KEM edge
+  case that does not depend on randomness it ignores. Only two different
+  results for the same seed make NIST's answers not applicable to it: a
+  refusal used to do so too, and in an ML-DSA harness's key generation it
+  ended the audit with a traceback. LIMITS.md says what a round trip does not
+  show, and which form of each operation is called.
+
+  **Earlier reports.** Every release with these audits is affected:
+  `--audit-dsa` since 2.10.0, `--audit-harness` since 2.11.0,
+  `--audit-slhdsa` since 2.16.0 and `--audit-contained` since 2.18.0. An
+  operation was not checked if its stage is missing from the `stages` of an
+  earlier report: `keyGen` (for liboqs's SLH-DSA, `keyGenRBG`), `encaps` for
+  ML-KEM, any `sigGen` stage for ML-DSA, `sigGenPure` and `sigGenPreHash` for
+  SLH-DSA. Its scope said it was partial, and `--require-full-coverage` did
+  not pass it. No result in AUDITS.md is one of these.
+- **`--audit-harness` reported findings for a correct ML-DSA harness** that
+  signs M with an empty context and draws its own `rnd`. Whether a harness
+  signs M or M′ was settled by comparing its signature with NIST's, which such
+  a signer never returns, so its verifier was sent the wrong one. Its verifier
+  now settles it, on a valid signature of Wycheproof's.
 - **`--audit-contained` could refuse a correct library, or list the wrong
   files in a `VERIFIED` report.** It told the files its worker had mapped
   apart by inode number alone, and a number is unique in one filesystem only.

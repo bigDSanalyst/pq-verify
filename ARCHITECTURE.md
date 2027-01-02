@@ -266,11 +266,16 @@ as a pass. Linked with pq-verify's randomness harness
 (`pq_verify/harness/pqv_randombytes.c`), the randomised `keypair()` and
 `signature()` users actually call are audited byte-exactly too; liboqs needs
 no special build, because its own hook (`OQS_randombytes_custom_algorithm`)
-supplies NIST's seeds, and pq-verify hands the hook back when it is done. Each pinned
-library also carries **mutants**, one planted bug each, which CI requires the
-audit to fail. Two of them, a verifier that accepts a repeated hint index and
-one that skips the ‖z‖ bound, pass every NIST vector; only the Wycheproof
-stage catches them. A third, a HashML-DSA verifier that encodes SHA3-512's
+supplies NIST's seeds, and pq-verify hands the hook back when it is done. In a
+build with neither, key generation or signing that only draws its own
+randomness cannot be held to NIST's answers, so what it makes has to pass the
+library's own verifier, which is held to them (`roundTrip`). `--audit-slhdsa`
+does the same for a liboqs that does not export its hook.
+
+Each pinned library also carries **mutants**, one planted bug each, which CI
+requires the audit to fail. Two of them, a verifier that accepts a repeated
+hint index and one that skips the ‖z‖ bound, pass every NIST vector; only the
+Wycheproof stage catches them. A third, a HashML-DSA verifier that encodes SHA3-512's
 OID wrongly, passes both sets of vectors: NIST's hold a valid pre-hash
 signature for only three of the twelve hash functions per set. Only the
 pre-hash round trip catches it, in which the library's own verifier must
@@ -304,8 +309,8 @@ somebody else's harness has none of this: there the harness is hashed, not
 the library.
 
 **Scope is part of the verdict.** `--audit-dsa` and `--audit-hbs` reports carry
-`scope`: how many cases ran, how many were not applicable (the library exports
-no entry point, or its adapter declares a parameter set unsupported) and how
+`scope`: how many cases ran, how many were not applicable (no entry point can
+be given them, or the adapter declares a parameter set unsupported) and how
 many were not run (sampled or over budget). `VERIFIED` with
 `scope.complete: false` means every check that ran passed, not that every
 check ran; `--require-full-coverage` fails it.

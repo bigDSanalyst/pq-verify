@@ -12,12 +12,21 @@
  *
  * -DPQVTEST_NO_CTX leaves the *_ctx forms out, as a build with a version
  * script might: the plain forms are then the only pure entry points.
+ *
+ * -DPQVTEST_AS_SHIPPED is PQClean's library as its users have it: without the
+ * internal API below, and with keypair() and signature() drawing from the
+ * system, not from pq-verify's harness (leave the harness out of the build).
  */
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
+#ifdef PQVTEST_AS_SHIPPED
+#include <sys/random.h>
+#define randombytes getentropy
+#else
 int randombytes(uint8_t *out, size_t n);
+#endif
 
 typedef int (*kp_cb)(uint8_t *pk, uint8_t *sk, const uint8_t *seed);
 typedef int (*sig_cb)(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t mlen,
@@ -43,6 +52,7 @@ int NAME(keypair)(uint8_t *pk, uint8_t *sk) {
   return KP(pk, sk, seed);
 }
 
+#ifndef PQVTEST_AS_SHIPPED
 /* PQClean has no internal API; these stand in for it as in mldsa_shim.c, so
  * the internal and pre-hash stages have an entry point. */
 int NAME(signature_internal)(uint8_t *sig, size_t *siglen,
@@ -58,6 +68,7 @@ int NAME(verify_internal)(const uint8_t *sig, size_t siglen,
                           const uint8_t *pk) {
   return VF(sig, siglen, m, mlen, pre, prelen, pk);
 }
+#endif
 
 static int sign_pre(uint8_t *sig, size_t *siglen, const uint8_t *m, size_t mlen,
                     const uint8_t *pre, size_t prelen, const uint8_t *sk) {
