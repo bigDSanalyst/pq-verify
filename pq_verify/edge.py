@@ -27,6 +27,10 @@ Results are reported in stages, the same shape --audit-kem uses:
               for a Decaps that refuses NIST's keys, which are expanded
   sigVerify   ML-DSA: verify must accept exactly the valid signatures
   sigGen      ML-DSA: deterministic signing must reproduce the signature
+  sigGenSeed  ML-DSA, for a library that keeps signing keys as the 32-byte seed
+              that KeyGen expands: sigGen's valid cases, whose key is that seed.
+              They are the published answers for a Sign that refuses NIST's
+              keys, which are expanded
 
 Sources and commits: pq_verify/vectors/EDGE_MANIFEST.json.
 """
@@ -43,6 +47,7 @@ DSA_SETS = ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87")
 KEM_STAGES = ("edgeValid", "edgeEk", "edgeDk", "edgeLength")
 SEED_STAGE = "decapsSeed"
 DSA_STAGES = ("sigVerify", "sigGen", "edgeLength")
+DSA_SEED_STAGE = "sigGenSeed"
 
 _bundle_cache = None
 
@@ -430,6 +435,12 @@ def dsa_cases(param_set):
     return out
 
 
+def dsa_seeds(param_set):
+    """The signing keys published as seeds, each with a valid signature."""
+    return list(dict.fromkeys(args[0] for _, _, _, kind, args, sig in dsa_cases(param_set)
+                              if kind == "sign" and sig is not None))
+
+
 class ReferenceDSA:
     name = "dilithium-py"
 
@@ -454,16 +465,49 @@ class ReferenceDSA:
         return pk, self.d._sign_internal(sk, m_prime, r)
 
 
-def run_dsa(backend, param_set, max_failures=20):
-    stages = {s: [0, 0] for s in DSA_STAGES}
-    failures, na = [], dict.fromkeys(DSA_STAGES, 0)
+def _sign_by_seed(backend, args, expected):
+    """Returns (ok, detail), for a library that keeps its signing keys as seeds.
+
+    Its Sign is handed the seed as it is, and has to refuse one of the wrong
+    length itself. What it signs is the published signature, or, if it draws
+    its own randomness, one that verifies under the published public key: only
+    the key that FIPS 204 expands the seed to makes it. KeyGen has to give
+    that public key and the seed back, unless it ignores the seed it is sent."""
+    seed, pk, msg, mu, ctx, rnd = args
+    own, r = backend.drawing(), _h(rnd) if rnd is not None else bytes(32)
+    sig = own.sign_mu(_h(mu), r, seed) if msg is None else own.sign_pure(_h(msg), ctx, r, seed)
+    if expected is None:
+        return False, "invalid signing input accepted"
+    if backend.det_keygen and backend.keygen(seed) != (pk, seed):
+        return False, "KeyGen gives another public key for the seed, or not the seed back"
+    if backend.det_sign:
+        return sig == expected, "signature differs"
+    return (backend.verify(pk, _h(msg), sig, ctx),
+            "the signature does not verify under the public key published for the seed")
+
+
+def run_dsa(backend, param_set, max_failures=20, seeds_only=False):
+    """Every case, by stage. To a backend whose `seed_sk` says it keeps its
+    signing keys as seeds, those with a signature are DSA_SEED_STAGE, in place
+    of sigGen. One that it cannot express still counts for sigGen: nothing
+    makes DSA_SEED_STAGE one that the library has no case for. `seeds_only`
+    leaves out all the others."""
+    seed_sk = getattr(backend, "seed_sk", False)
+    stages = {s: [0, 0] for s in ((DSA_SEED_STAGE,) if seed_sk else ()) + DSA_STAGES}
+    failures, na = [], dict.fromkeys(stages, 0)
     for stage, cid, flags, kind, args, expected in dsa_cases(param_set):
+        by_seed = seed_sk and kind == "sign"
+        published = by_seed and expected is not None
+        if seeds_only and not published:
+            continue
         try:
             if kind == "verify":
                 pk, msg, sig, ctx, _ = args
                 got = backend.verify(pk, msg, sig, ctx)
                 ok, why = (got == expected), ("" if got == expected else
                                                f"verify returned {got}, expected {expected}")
+            elif by_seed:
+                ok, why = _sign_by_seed(backend, args, expected)
             else:
                 seed, pk, msg, mu, ctx, rnd = args
                 got_pk, sig = backend.sign(seed, msg, mu, ctx, rnd)
@@ -484,12 +528,16 @@ def run_dsa(backend, param_set, max_failures=20):
             else:
                 ok = expected is None
             why = "" if ok else f"raised {type(e).__name__}: {str(e)[:80]}"
+        stage = DSA_SEED_STAGE if published else stage
         stages[stage][1] += 1
         stages[stage][0] += ok
         if not ok and len(failures) < max_failures:
             failures.append({"stage": stage, "case": cid, "flags": list(flags),
                              "detail": why})
-    return _run_result(stages, failures, na)
+    res = _run_result(stages, failures, na)
+    if seed_sk and not stages["sigGen"][1]:
+        res["stages_not_applicable"] = sorted({"sigGen", *res["stages_not_applicable"]})
+    return res
 
 
 # ─────────────────────────────── entry point ───────────────────────────────

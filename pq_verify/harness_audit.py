@@ -49,16 +49,20 @@ Five rules keep a harness from producing a false pass:
     applicable, with the reason, never a pass. What such a harness makes is
     checked all the same, by the operation published answers do score (stage
     roundTrip): its own key pairs have to open what it encapsulates to them,
-    to the same shared secret, and its own signatures have to verify.
+    to the same shared secret, and its own signatures have to verify. An ML-DSA
+    library can still agree with itself on keys that are not FIPS 204's: they
+    have to be of its lengths, and one of NIST's has to sign as well.
   * Signer and verifier may be wrong alike. Where NIST's ML-DSA cases cannot
-    all be sent, because the signer draws its own rnd or the harness carries no
-    context, the verifier has to accept NIST's own signatures as well (stage
-    sigGenVerify).
-  * A library that keeps its decapsulation keys as seeds is not known by its
+    all be sent, because the signer draws its own rnd or takes no expanded key,
+    or the harness carries no context, the verifier has to accept NIST's own
+    signatures as well (stage sigGenVerify).
+  * A library that keeps its private keys as seeds is not known by its
     refusals alone. NIST's keys, which are expanded, do not apply to it only
-    if its own are 64 bytes, its Decaps takes a published seed, and it refuses
-    every one of NIST's. Its Decaps then has to give Wycheproof's published
-    answers for seeds (stage decapsSeed), whatever else the audit leaves out.
+    if its own are as long as a seed (64 bytes for ML-KEM, 32 for ML-DSA), it
+    takes a published seed or KeyGen gives back the one it was sent, and it
+    refuses every one of NIST's. Its Decaps or Sign then has to give
+    Wycheproof's published answers for seeds (stages decapsSeed and
+    sigGenSeed), whatever else the audit leaves out.
   * An "error" reply is a refusal, as a nonzero return is for a C library.
 
 The verdict follows from each stage's outcome (pq_verify.verdict), and from
@@ -85,6 +89,8 @@ RUN = "run"
 # A reply carries at most a few keys and a signature: tens of kilobytes in
 # hex. A longer line is a protocol break, not something to buffer.
 MAX_REPLY_BYTES = 1 << 20
+# What an ML-DSA harness is asked first: M' for "pq-verify", with no context.
+PROBE_SEED, PROBE_MESSAGE = bytes(range(32)), b"\x00\x00pq-verify"
 _TOO_LONG = object()
 
 
@@ -596,6 +602,8 @@ class HarnessDSA:
         self.param_set = param_set
         self.ps = int(param_set.rsplit("-", 1)[1])
         self.det_keygen = self.det_sign = True
+        self.seed_sk = False        # its own signing key is the 32-byte seed
+        self.expanded_sk = True     # held to the answers for an expanded one
         self.name = h.implementation
         # What the harness's "message" means. The protocol says M' (FIPS 204
         # Sign_internal); some of Crucible's own harnesses (CIRCL, liboqs)
@@ -605,11 +613,12 @@ class HarnessDSA:
     def detect_convention(self, load):
         """Sign one NIST deterministic, pure, empty-context case both ways and
         keep the convention whose signature is NIST's. A signer that draws its
-        own rnd never returns NIST's, so its verifier is asked instead: of
-        Wycheproof's valid signatures on M with an empty context, it takes one
-        as a signature on M' or on M. Neither: keep M', the protocol's, and
-        let the vectors report the failures."""
-        if not self.det_sign:
+        own rnd never returns NIST's, and one that takes no expanded key cannot,
+        so its verifier is asked instead: of Wycheproof's valid signatures on M
+        with an empty context, it takes one as a signature on M' or on M.
+        Neither: keep M', the protocol's, and let the vectors report the
+        failures."""
+        if not self.det_sign or not self.expanded_sk:
             from .edge import dsa_cases
             pk, m, sig = next(args[:3] for _, _, _, kind, args, valid
                               in dsa_cases(self.param_set)
@@ -641,7 +650,9 @@ class HarnessDSA:
         return self.convention
 
     def probe(self):
-        seed = bytes(range(32))
+        """Settle what the harness does with the randomness it is given, and
+        that it accepts its own signature. Returns the signing key it made."""
+        seed = PROBE_SEED
         try:
             pk1, sk = self._keygen(seed)
         except Refused as exc:
@@ -651,7 +662,7 @@ class HarnessDSA:
             self.det_keygen = (pk1, sk) == self._keygen(seed)
         except Refused:             # no second result: held to NIST's answers
             pass
-        m, rnd = b"\x00\x00pq-verify", bytes(32)
+        m, rnd = PROBE_MESSAGE, bytes(32)
         try:
             sig = self._sign(sk, m, rnd)
             self.det_sign = sig == self._sign(sk, m, rnd)
@@ -671,6 +682,34 @@ class HarnessDSA:
         if o.get("valid") != b"\x01":
             raise HarnessDied("the harness rejects its own fresh signature; its "
                               "rejections cannot be scored")
+        return sk
+
+    def detect_key_form(self, sk, load):
+        """Whether the library keeps its signing keys as the 32-byte seed that
+        KeyGen expands, as Go's crypto/mldsa and pyca/cryptography do. NIST's
+        signing vectors hold expanded keys only, which such a library refuses.
+        It is asked: its own key `sk` is 32 bytes, and is the seed it was sent,
+        or its Sign takes a published seed. NIST's keys do not apply to it if it
+        refuses every one: its Sign is then held to the signatures published for
+        seeds, whatever else the audit leaves out (DSA_SEED_STAGE)."""
+        from .edge import dsa_seeds
+
+        def takes(keys):
+            """Whether Sign answers with any of these, on a message it has
+            signed with its own."""
+            for key in keys:
+                try:
+                    self._sign(key, PROBE_MESSAGE, bytes(32))
+                    return True
+                except self.VE:
+                    pass
+            return False
+        if len(sk) == 32:
+            self.seed_sk = sk == PROBE_SEED or takes(dsa_seeds(self.param_set))
+            self.expanded_sk = not self.seed_sk or takes(
+                bytes.fromhex(t["sk"])
+                for g in load("ML-DSA-sigGen-FIPS204", "prompt.json")["testGroups"]
+                if g.get("parameterSet") == self.param_set for t in g["tests"])
 
     def entry(self, op):
         return {"keygen": "ML_DSA_KeyGen", "sign_mu": None, "verify_mu": None}.get(
@@ -740,6 +779,12 @@ class HarnessDSA:
         return True
 
     def sign_internal(self, pre, m, rnd, sk):
+        from .dsa_audit import DSA_SIZES
+        if not self.expanded_sk and len(sk) == DSA_SIZES[self.param_set][1]:
+            from .edge import DSA_SEED_STAGE
+            raise self.NA("the library keeps signing keys as seeds and refused all of NIST's, "
+                          "which are expanded; Wycheproof's seeds check its Sign instead "
+                          f"({DSA_SEED_STAGE}), and round trips (roundTrip)")
         if not self.det_sign:
             raise self.NA("the harness ignores rnd (two calls, two signatures)")
         if self._external_only(pre):
@@ -790,10 +835,10 @@ class HarnessDSA:
 def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
     """Returns what run_kem does."""
     from .dsa_audit import require_stages, run_acvp
-    from .edge import DSA_STAGES, run_dsa as edge_dsa
+    from .edge import DSA_SEED_STAGE, DSA_STAGES, run_dsa as edge_dsa
     h.need("ML_DSA_KeyGen", "ML_DSA_Sign", "ML_DSA_Verify")
     v = HarnessDSA(h, param_set)
-    v.probe()
+    v.detect_key_form(v.probe(), load)
     v.detect_convention(load)
     tally, na, failures = run_acvp(v, lambda d: (load(d, "prompt.json"),
                                                  load(d, "expectedResults.json")))
@@ -811,24 +856,32 @@ def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
     from .dsa_audit import nist_keypair, round_trip_prehashes, round_trips
     own = v.drawing()
     keypair = nist_keypair(lambda d: (load(d, "prompt.json"),
-                                      load(d, "expectedResults.json")), param_set)
+                                      load(d, "expectedResults.json")), param_set,
+                           seed=not v.expanded_sk)
     round_trip_prehashes(own, keypair, tally, na, failures)
-    if v.unseeded():
-        round_trips(own, keypair, tally, na, failures)
+    # The signatures published for seeds are on messages of 64 bytes at most.
+    if v.unseeded() or v.seed_sk:
+        round_trips(own, keypair, tally, na, failures, nists=True)
     # the stages this audit requires, besides NIST's and the round trips
     required, no_case = [], set()
-    if edge:
-        res = edge_dsa(v, param_set)
-        required += ["edge:" + s for s in DSA_STAGES]
-        no_case |= {"edge:" + s for s in res["stages_not_applicable"]}
+    if edge or v.seed_sk:
+        # DSA_SEED_STAGE holds no edge cases: it stands in for NIST's sigGen
+        name = {s: "edge:" + s for s in DSA_STAGES}
+        name[DSA_SEED_STAGE] = DSA_SEED_STAGE
+        res = edge_dsa(v, param_set, seeds_only=not edge)
+        if edge:
+            required += [name[s] for s in DSA_STAGES]
+            no_case |= {name[s] for s in res["stages_not_applicable"]}
+        if v.seed_sk:
+            required.append(DSA_SEED_STAGE)
         for stage, (p, t) in res["stages"].items():
-            tally["edge:" + stage] = (p, t)
+            tally[name[stage]] = (p, t)
         if res["not_applicable"]:
             na["edge"] = (res["not_applicable"], "cases the protocol or this harness "
                                                  "cannot express (a context over 255 "
                                                  "bytes, external mu, or a seed or rnd "
                                                  "the harness ignores)")
-        failures.extend({"stage": "edge:" + f["stage"], "case": f["case"],
+        failures.extend({"stage": name[f["stage"]], "case": f["case"],
                          "detail": f["detail"]} for f in res["failures"][:20])
     if accumulated:
         from .dsa_audit import run_accumulated
@@ -840,7 +893,8 @@ def run_dsa(h, param_set, load, edge=True, accumulated=0, fresh=None):
     require_stages(v, tally, na, also=("preHashVerify",))
     outcomes = _stage_outcomes(tally, na, required, no_case)
     return tally, na, failures, {"keyGen": v.det_keygen, "sign": v.det_sign,
-                                 "message": v.convention}, outcomes
+                                 "message": v.convention,
+                                 "seed_form_sk": v.seed_sk}, outcomes
 
 
 # ─────────────────────────────── the audit ───────────────────────────────
@@ -874,8 +928,8 @@ def pqverify_audit_harness(command, param_set, timeout=DEFAULT_CALL_TIMEOUT,
     when the harness died or lacks the functions the parameter set needs.
 
     `edge=False` leaves out Wycheproof's and CCTV's edge cases, but for the
-    answers that stand in for NIST's where a library keeps its decapsulation
-    keys as seeds (stage decapsSeed).
+    answers that stand in for NIST's where a library keeps its private keys as
+    seeds (stages decapsSeed and sigGenSeed).
 
     `fresh` (tests per group; ML-KEM only) adds NIST's vector sets rebuilt
     from a seed drawn for this run: inputs nobody has seen, scored against
@@ -1007,6 +1061,9 @@ def _result(base, tally, na, failures, det, outcomes, calls):
                      "only pure, empty-context cases can be passed to it")
     if det.get("seed_form_dk"):
         notes.append("the library keeps decapsulation keys in seed form (d || z)")
+    if det.get("seed_form_sk"):
+        notes.append("the library keeps signing keys in seed form (the 32 bytes that KeyGen "
+                     "expands)")
     for k in ("keyGen", "encaps", "sign"):
         if det.get(k) is False and k in tally:
             notes.append(f"the library's {k} ignores the seed it is given (two calls, two "

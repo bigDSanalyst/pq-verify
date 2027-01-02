@@ -18,6 +18,8 @@ to refuse to score it):
                  Crucible's battery sends it and its CIRCL harness reads it
   seed-dk        keeps decapsulation keys as the seed d || z, as Go's
                  crypto/mlkem does (correct; FIPS 203 §7.1 allows it)
+  seed-sk        keeps signing keys as the 32-byte seed that KeyGen expands, as
+                 Go's crypto/mldsa does (correct), and refuses expanded ones
   rare-encaps    a wrong shared key on about 1 ciphertext in 8192 (c[0] == 0
                  and c[1] < 8): a bug only random coverage reaches
   crash-after=N  exits after N requests
@@ -154,9 +156,12 @@ def handle(req):
         pk, sk = DSA[p["param_set"]]._keygen_internal(seed)
         if other:
             sk = DSA[p["param_set"]]._keygen_internal(bytes(32))[1]
-        return {"pk": pk, "sk": sk}
+        return {"pk": pk, "sk": seed if FAULT == "seed-sk" else sk}
     if fn == "ML_DSA_Sign":
         dsa = DSA_BY_SK.get(len(i["sk"]))
+        if FAULT == "seed-sk":                      # its length names no parameter set
+            dsa = DSA[p["param_set"]] if len(i["sk"]) == 32 else None
+            i["sk"] = dsa._keygen_internal(i["sk"])[1] if dsa else b""
         if dsa is None:
             raise ValueError("bad sk length")
         m = (b"\x00\x00" + i["message"]) if FAULT in ("external", "external-sign") \

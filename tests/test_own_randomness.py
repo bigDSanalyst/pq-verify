@@ -44,6 +44,11 @@ def _harness_audit(ps, *argv, **kw):
     return pqverify_audit_harness(_ref_harness() + list(argv), ps, verbose=False, **kw)
 
 
+# The round trips of a harness's audit: 25 of its own keys, and for ML-DSA one
+# of NIST's as well.
+_TRIPS = {"ML-KEM-512": 25, "ML-DSA-44": 26}
+
+
 @pytest.mark.parametrize("ps, made", [
     ("ML-KEM-512", ("keyGen", "encaps")),
     ("ML-DSA-44", ("keyGen", "sigGenPure", "sigGenPreHash", "sigGenInternal"))],
@@ -54,7 +59,7 @@ def test_a_harness_that_draws_its_own_randomness_is_verified_by_round_trip(ps, m
     in their place. A harness held to NIST's answers has no such stage."""
     r = _harness_audit(ps, "none", "own", accumulated=100)
     assert r["status"] == "VERIFIED", r["failures"][:3]
-    assert r["detail"]["roundTrip"] == (25, 25)
+    assert r["detail"]["roundTrip"] == (_TRIPS[ps],) * 2
     assert r["not_applicable"]["accumulated"][0] == 1       # a hash over 100 seeds' answers
     if ps == "ML-DSA-44":                                   # as a harness held to NIST's has
         assert r["detail"]["preHashVerify"] == (12, 12)
@@ -85,7 +90,7 @@ def test_a_fault_in_what_such_a_harness_makes_is_found(ps, argv, why):
     """Each was VERIFIED: every other stage passes."""
     r = _harness_audit(ps, *argv.split())
     assert r["status"] == "FINDINGS PRESENT" and _failing(r) == {"roundTrip"}
-    assert r["detail"]["roundTrip"][1] == 25
+    assert r["detail"]["roundTrip"][1] == _TRIPS[ps]
     assert {f["detail"] for f in r["failures"]} == {why}
 
 
@@ -96,7 +101,7 @@ def test_the_operations_that_take_their_randomness_stay_held_to_nists_answers(ps
     """Only KeyGen draws its own here."""
     r = _harness_audit(ps, "seedless")
     assert r["status"] == "VERIFIED", r["failures"][:3]
-    assert r["detail"]["roundTrip"] == (25, 25) and "keyGen" in r["not_applicable"]
+    assert r["detail"]["roundTrip"] == (_TRIPS[ps],) * 2 and "keyGen" in r["not_applicable"]
     for stage in exact:
         assert r["detail"][stage][0] > 0 and stage not in r["not_applicable"]
 
@@ -141,7 +146,7 @@ def test_the_message_format_is_the_verifiers_when_the_signer_draws_its_own_rnd()
     r = _harness_audit("ML-DSA-44", "external", "own")
     assert r["deterministic"]["message"] == "M, empty context"
     assert r["status"] == "VERIFIED", r["failures"][:3]
-    assert r["detail"]["roundTrip"] == (25, 25) and r["detail"]["sigVerPure"][0] > 0
+    assert r["detail"]["roundTrip"] == (26, 26) and r["detail"]["sigVerPure"][0] > 0
     assert _harness_audit("ML-DSA-44", "none", "own")["deterministic"]["message"] == "M'"
 
 

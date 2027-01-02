@@ -129,6 +129,17 @@ _ROUTES = {
         "edge:edgeLength accumulated",
         "sigGenInternal sigGenPreHash sigGenMu sigVerInternal sigVerPreHash sigVerMu "
         "preHashVerify"),
+    "harness, ML-DSA, seeds for keys": (
+        "--audit-harness", "ML-DSA-44",
+        "keyGen sigVerInternal sigVerPure sigVerPreHash sigGenVerify preHashVerify roundTrip "
+        "sigGenSeed edge:sigVerify edge:edgeLength accumulated",
+        "sigGenInternal sigGenPure sigGenPreHash sigGenMu sigVerMu edge:sigGen"),
+    "harness, ML-DSA, seeds for keys, its own randomness": (
+        "--audit-harness", "ML-DSA-44",
+        "sigVerInternal sigVerPure sigVerPreHash sigGenVerify preHashVerify roundTrip "
+        "sigGenSeed edge:sigVerify edge:edgeLength",
+        "keyGen sigGenInternal sigGenPure sigGenPreHash sigGenMu sigVerMu edge:sigGen "
+        "accumulated"),
     "contained": (
         "--audit-contained", "ML-KEM-512",
         "keyGen encaps decaps ekCheck dkCheck edgeValid edgeEk edgeDk accumulated "
@@ -151,7 +162,9 @@ _HARNESS = {"harness, ML-KEM": ("", "no-ek-check"),
             "harness, ML-KEM, seeds for keys, its own randomness": ("seed-dk own", None),
             "harness, ML-DSA": ("", "repeated-hint"),
             "harness, ML-DSA, its own randomness": ("none own", "first-kib own"),
-            "harness, ML-DSA, without a context": ("external", None)}
+            "harness, ML-DSA, without a context": ("external", None),
+            "harness, ML-DSA, seeds for keys": ("seed-sk", None),
+            "harness, ML-DSA, seeds for keys, its own randomness": ("seed-sk own", None)}
 _KEEP = []                                  # the shims' callbacks
 
 
@@ -420,7 +433,11 @@ _REQUIRED += [("ML-DSA, mldsa-native's API", "preHashVerify"),
               ("harness, ML-KEM, seeds for keys, its own randomness", "decapsSeed"),
               ("harness, ML-DSA, its own randomness", "roundTrip"),
               ("harness, ML-DSA, its own randomness", "sigGenVerify"),
-              ("harness, ML-DSA, without a context", "sigGenVerify")]
+              ("harness, ML-DSA, without a context", "sigGenVerify"),
+              ("harness, ML-DSA, seeds for keys", "sigGenSeed"),
+              ("harness, ML-DSA, seeds for keys", "roundTrip"),
+              ("harness, ML-DSA, seeds for keys", "sigGenVerify"),
+              ("harness, ML-DSA, seeds for keys, its own randomness", "sigGenSeed")]
 
 
 @pytest.mark.parametrize("route, stage", _REQUIRED, ids=[f"{r}: {s}" for r, s in _REQUIRED])

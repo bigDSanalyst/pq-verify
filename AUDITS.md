@@ -1578,8 +1578,8 @@ same code as `--audit-kem` / `--audit-dsa`. The harness is untrusted:
 | Could have been assumed | What pq-verify does instead |
 |---|---|
 | The harness follows the protocol | It is checked. Crucible's protocol says `ML_DSA_Sign` takes FIPS 204's M′, but its CIRCL and liboqs harnesses sign M with an empty context. Which one a harness uses is settled against a NIST signature, or by its own verifier if its signer draws its own `rnd`, and only what that convention can carry is sent. |
-| The harness is deterministic | Each operation is asked twice with the same inputs. Two different results make its byte-exact checks not applicable, never passed; a refusal does not. What it makes from its own randomness is checked by round trip: 25 new key pairs, and its own Decaps or Verify has to accept a ciphertext or a signature made with each (`roundTrip`). An ML-KEM harness's keys, ciphertexts and shared secrets have to be of FIPS 203's lengths. |
-| Sign and Verify are not wrong in the same way | Where NIST's ML-DSA cases cannot all be sent, because Sign draws its own `rnd` or the harness carries no context, Verify also has to accept NIST's own signatures, from the signing vectors (`sigGenVerify`): 90, or the two that have no context. CIRCL's harness carries none. With a Verify that looked at the first KiB of a message only, it was `VERIFIED` before. |
+| The harness is deterministic | Each operation is asked twice with the same inputs. Two different results make its byte-exact checks not applicable, never passed; a refusal does not. What it makes from its own randomness is checked by round trip: 25 new key pairs, and its own Decaps or Verify has to accept a ciphertext or a signature made with each (`roundTrip`). What it makes has to be of FIPS 203's or 204's lengths, and an ML-DSA harness also has to sign with a key pair of NIST's. |
+| Sign and Verify are not wrong in the same way | Where NIST's ML-DSA cases cannot all be sent, because Sign draws its own `rnd` or takes no expanded key, or the harness carries no context, Verify also has to accept NIST's own signatures, from the signing vectors (`sigGenVerify`): 90, or the two that have no context. CIRCL's harness carries none. With a Verify that looked at the first KiB of a message only, it was `VERIFIED` before. |
 | An error is the library refusing | Only once the harness has accepted its own fresh signature; otherwise CANNOT VERIFY, since none of its rejections can be scored. |
 | A crash, a hang, a reply that is not the protocol's (unparseable or nested too deep, outputs that are not an object of hex strings, a line over 1 MiB), or "unsupported" for an advertised function is a refusal | Never: CANNOT VERIFY. Scored as a refusal it would have passed every invalid-input check. `tests/fuzz_readers.py` corrupts one reply of a real audit at a time to hold this. |
 | The harness speaks for the library | Unprovable across a process boundary. The harness file is hashed; the library behind it is pinned only by the harness's own build (here, `go.sum`), and the report says a failure can be the harness's wiring. |
@@ -1592,6 +1592,29 @@ are seeds, if it refuses every one of NIST's. Its Decaps has to give the shared
 secrets that Wycheproof publishes for seeds instead (`decapsSeed`, 160 to 162
 for each parameter set). If it takes the seed it is sent, keyGen requires the
 ek byte-exact and dk = d ‖ z.
+
+**Signing keys kept as seeds.** Go's `crypto/mldsa` and pyca/cryptography keep
+an ML-DSA signing key as the 32-byte seed that KeyGen expands, and take no
+other. NIST's signing vectors hold expanded keys only. They are not applicable,
+rather than failed, to a library that keeps seeds and refuses every key of
+NIST's. It keeps seeds if its own key is 32 bytes long, and either is the seed
+it was sent or its Sign takes a published one. Its Sign has to make the
+signatures that Wycheproof publishes for seeds instead (`sigGenSeed`, 71 to 84
+signatures for each parameter set). If it draws its own `rnd`, what it signs
+with each of those seeds has to verify under the public key published for it.
+If KeyGen takes the seed it is sent, keyGen requires the pk byte-exact and that
+seed back. Those signatures are on messages of at most 64 bytes, and none is a
+pre-hash one. So such a library has the round trips whether it draws its own
+randomness or not, and its Verify has to accept NIST's signatures
+(`sigGenVerify`).
+
+A harness over these APIs has to let the library draw `rnd`. Go's
+`SignDeterministic` takes none, and misses the one published signature in each
+parameter set whose `rnd` is not zero. One that takes M′ is sent pre-hash and
+internal cases too. pyca/cryptography answers them through the external μ
+(`sign_mu`, `verify_mu`), which the harness computes from M′. Go 1.27.5 signs a
+μ but has no call that verifies one, so a harness over it has to take M, and
+sign it with an empty context.
 
 **Every pre-hash function's verifier.** NIST's ML-DSA verification vectors
 hold a valid HashML-DSA signature for only three of the twelve pre-hash

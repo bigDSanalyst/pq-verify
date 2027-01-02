@@ -235,6 +235,38 @@ versioning](https://semver.org/spec/v2.0.0.html).
   signing key. And a round trip's signature has to be refused for another
   message. CIRCL's three ML-DSA rows in AUDITS.md have two checks more, and
   pass them. How long the messages are is in LIMITS.md.
+- **`--audit-harness` reported findings for a correct ML-DSA harness** whose
+  library keeps signing keys as the 32-byte seed that KeyGen expands, as Go's
+  `crypto/mldsa` and pyca/cryptography do. NIST's signing vectors hold expanded
+  keys, which such a library refuses, and its own keys were compared with
+  expanded ones. For ML-DSA-65, through a harness over the public API of Go
+  1.27.5 or of cryptography 51.0.1 that signs M with an empty context, every
+  release with `--audit-harness`, 2.11.0 to 2.24.0, reports 162/250. Both are
+  now `VERIFIED`, 316/316.
+  - **Now it is asked**, as an ML-KEM library is. NIST's keys are not
+    applicable if the library's own are 32 bytes, they are the seeds it was
+    sent or its Sign takes a published one, and it refuses every key of NIST's.
+  - **It is not excused.** A new stage, `sigGenSeed`, holds its Sign to the
+    signatures that Wycheproof publishes for seeds, whatever else the audit
+    leaves out. Their messages are of 64 bytes at most. So it has the round
+    trips as well, whether it draws its own randomness or not, and its Verify
+    has to accept NIST's signatures.
+- **`--audit-harness` could be `VERIFIED` with keys or signatures that are not
+  ML-DSA's**, if the harness draws its own randomness for them, in the same
+  releases. The library's own Sign and Verify take them, so the round trips
+  above would not find them either. No result in AUDITS.md is one of these:
+  - a signing key in a form of the library's own: 33 bytes, say, or a seed with
+    its expanded key after it.
+  - a key expanded from its seed as FIPS 204's draft did it, in KeyGen and Sign
+    alike.
+  - a public key or a signature with a byte in front.
+  - from a library that keeps seeds, a Sign that takes a key of any length.
+
+  What the harness makes now has to be of FIPS 204's lengths, and it has to
+  sign with a key pair of NIST's as well: 26 signatures in `roundTrip`, where
+  an ML-KEM harness has 25 key pairs. Wycheproof's three signing keys of a
+  wrong length go to the Sign of a library that keeps seeds. They went to
+  KeyGen, which was not asked them if it draws its own.
 - **`--audit-contained` could refuse a correct library, or list the wrong
   files in a `VERIFIED` report.** It told the files its worker had mapped
   apart by inode number alone, and a number is unique in one filesystem only.

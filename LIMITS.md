@@ -192,7 +192,8 @@ about the library is claimed.
   it the randomness, NIST's answers do not apply to what it makes. Its own
   Decaps or Verify has to accept that instead (`roundTrip`): 25 key pairs (37
   for SLH-DSA), with a ciphertext or a signature each. That shows they are
-  valid and that no key pair came twice.
+  valid and that no key pair came twice. An ML-DSA harness has to sign with a
+  key pair of NIST's as well.
   - It does not show that the randomness is good, or that keys are made as
     FIPS 203 or 204 says: an ML-DSA library whose secret vectors are all zero
     passes, and so does one that counts where it should draw randomness.
@@ -207,11 +208,11 @@ about the library is claimed.
     one for two of the twelve pre-hash functions, and for an empty context in
     three of the twelve sets.
 - **Long messages.** NIST's messages for ML-DSA and SLH-DSA are of 8,192 bytes
-  at most. The round trips for a library that draws its own randomness reach
-  13,824. Through an ML-DSA function that takes no context, NIST has only two
-  valid signatures for each parameter set, on messages of at most 6,393
-  (ML-DSA-44), 3,702 (ML-DSA-65) and 3,328 bytes (ML-DSA-87). A fault that
-  starts at longer messages goes unseen.
+  at most. The round trips, for a library that draws its own randomness or
+  keeps ML-DSA keys as seeds, reach 13,824. Through an ML-DSA function that
+  takes no context, NIST has only two valid signatures for each parameter set,
+  on messages of at most 6,393 (ML-DSA-44), 3,702 (ML-DSA-65) and 3,328 bytes
+  (ML-DSA-87). A fault that starts at longer messages goes unseen.
 - **ML-KEM keys kept as seeds.** A library may keep a decapsulation key as its
   seed d ‖ z, and refuse an expanded one. NIST's decapsulation vectors hold
   expanded keys only, so through a harness (`--audit-harness`) none of NIST's
@@ -223,6 +224,24 @@ about the library is claimed.
   - If KeyGen ignores the seed it is sent, it could give back 64 bytes by which
     Decaps looks the key up. If its Decaps takes seeds as well, that is not
     found.
+- **ML-DSA keys kept as seeds.** A library may keep a signing key as the 32
+  bytes that KeyGen expands, and refuse an expanded one. NIST's signing
+  vectors hold expanded keys only, so through a harness (`--audit-harness`)
+  none of NIST's signatures checks the Sign of such a library. Wycheproof's
+  for seeds do (`sigGenSeed`): 71 to 84 signatures per parameter set, byte for
+  byte if the library takes the `rnd` it is sent. If it draws its own, what it
+  signs with each of those seeds has to verify under the public key published
+  for that seed, and its own Verify is the judge.
+  - Those messages are of 64 bytes at most, and no case is a pre-hash one.
+    What the library signs beyond them is checked by its own Verify alone
+    (`roundTrip`, `preHashVerify`), which has to accept NIST's signatures
+    (`sigGenVerify`).
+  - If KeyGen ignores the seed it is sent, it could give back 32 bytes by which
+    Sign looks the key up. If its Sign takes seeds as well, that is not found.
+  - `--audit-dsa` has no such stage. It reports findings for a correct library
+    that takes only seeds, unless the library draws its own randomness. Then no
+    published answer checks its keys: one that expands a seed wrongly, in
+    KeyGen and Sign alike, is not found.
 - **FN-DSA (draft).** Verification is checked against pinned vectors and
   malformed inputs. A library's signatures are checked for validity under
   pq-verify's verifier, with no nonce reused, not byte for byte: signing is

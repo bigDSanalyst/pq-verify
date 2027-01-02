@@ -204,7 +204,7 @@ def test_a_round_trips_signature_has_to_be_refused_for_another_message(own, form
     bytes at most, the round trips' of 13,824."""
     r = audit(own=own, form=form, sign=first(9000), verify=first(9000))
     assert r["status"] == "FINDINGS PRESENT" and _failing(r) == {"roundTrip"}
-    assert r["detail"]["roundTrip"] == (21, 25)
+    assert r["detail"]["roundTrip"] == (21, 26)
     assert {f["detail"] for f in r["failures"]} == {"accepted its signature for another message"}
 
 
@@ -213,7 +213,7 @@ def test_every_byte_of_a_round_trips_message_counts(own):
     """Signer and verifier both leave out the last one. The first message has
     none."""
     r = audit(own=own, sign=lambda m: m[:-1], verify=lambda m: m[:-1])
-    assert r["detail"]["roundTrip"] == (1, 25)
+    assert r["detail"]["roundTrip"] == (1, 26)
 
 
 def test_an_external_mu_is_signed_and_verified_whole(tmp_path):

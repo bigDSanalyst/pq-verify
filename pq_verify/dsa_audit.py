@@ -10,10 +10,11 @@ compiled code with every pinned NIST ACVP ML-DSA vector for one parameter set
     sigGenVerify   NIST's signatures, from the sigGen vectors, which the
                    library's verifier has to accept: wherever NIST's vectors for
                    an interface cannot all be given to the library, because it
-                   draws its own rnd, or takes no context. NIST's sigVer vectors
-                   hold three valid signatures for each interface, and none of
-                   the pure ones has an empty context. What a library's signer
-                   and verifier get wrong alike would go unseen
+                   draws its own rnd, or takes no context, or no expanded key.
+                   NIST's sigVer vectors hold three valid signatures for each
+                   interface, and none of the pure ones has an empty context.
+                   What a library's signer and verifier get wrong alike would
+                   go unseen
     preHashVerify  for each of the twelve pre-hash functions FIPS 204 approves,
                    the library's own HashML-DSA verifier accepts a signature the
                    library made with it. NIST's sigVer vectors hold a valid
@@ -21,9 +22,10 @@ compiled code with every pinned NIST ACVP ML-DSA vector for one parameter set
                    set, so a verifier that encodes one of the other nine wrongly
                    passes them all; their sigGen vectors cover all twelve, so a
                    wrong signer fails there
-    roundTrip      for a library that draws its own randomness (see Randomness):
-                   its key pairs match, and its signatures verify, each for its
-                   own message only
+    roundTrip      for a library that draws its own randomness (see Randomness),
+                   or keeps its signing keys as seeds behind a harness: its key
+                   pairs match, and its signatures verify, each for its own
+                   message only
     sigVerify      Wycheproof verify vectors (malleated hints, bad norms, ...)
     sigGen (edge)  Wycheproof sign vectors, incl. inputs that must be refused
     edgeLength     wrong-length signatures, where the API takes a length
@@ -739,7 +741,8 @@ def run_acvp(v, load):
         c, _ = na.get(stage, (0, reason))
         na[stage] = (c + 1, reason)
 
-    # keyGen
+    # keyGen. A library behind a harness may keep the seed for its signing key.
+    seed_sk = getattr(v, 'seed_sk', False)
     p, e = load('ML-DSA-keyGen-FIPS204')
     exp = {str(t['tcId']): t for g in e['testGroups'] for t in g['tests']}
     for g in p['testGroups']:
@@ -755,8 +758,10 @@ def run_acvp(v, load):
             except VendorError as ex:
                 rec('keyGen', False, f"keypair: {ex}", t['tcId'])
                 continue
-            ok = pk.hex().upper() == ref['pk'].upper() and sk.hex().upper() == ref['sk'].upper()
-            rec('keyGen', ok, None if ok else "pk or sk differs from NIST", t['tcId'])
+            want_sk = t['seed'] if seed_sk else ref['sk']
+            ok = pk.hex().upper() == ref['pk'].upper() and sk.hex().upper() == want_sk.upper()
+            rec('keyGen', ok, None if ok else "pk differs from NIST, or sk is not the seed"
+                if seed_sk else "pk or sk differs from NIST", t['tcId'])
 
     for mode in ('sigGen', 'sigVer'):
         p, e = load(f'ML-DSA-{mode}-FIPS204')
@@ -863,7 +868,7 @@ def _expected_stages(v):
                 stages.add(stage)
     if has_key and v.via('verify_prehash') == 'verify_prehash' and v.via('sign_prehash'):
         stages.add('preHashVerify')
-    if v.unseeded():
+    if v.unseeded() or getattr(v, 'seed_sk', False):
         stages.add('roundTrip')
     return stages
 
@@ -886,15 +891,16 @@ def require_stages(v, tally, na, also=()):
     coverage.require(tally, expected, na)
 
 
-def nist_keypair(load, param_set):
-    """(pk, sk) of NIST's first keyGen case for the set, or None."""
+def nist_keypair(load, param_set, seed=False):
+    """(pk, sk) of NIST's first keyGen case for the set, or None. `seed`: with
+    the seed in place of sk, for a library that takes no expanded key."""
     p, e = load('ML-DSA-keyGen-FIPS204')
     exp = {str(t['tcId']): t for g in e['testGroups'] for t in g['tests']}
     for g in p['testGroups']:
         if g.get('parameterSet') == param_set:
             for t in g['tests']:
                 ref = exp[str(t['tcId'])]
-                return bytes.fromhex(ref['pk']), bytes.fromhex(ref['sk'])
+                return bytes.fromhex(ref['pk']), bytes.fromhex(t['seed'] if seed else ref['sk'])
     return None
 
 
@@ -952,35 +958,51 @@ def round_trip_prehashes(v, keypair, tally, na, failures):
 ROUND_TRIPS = 25                # as many as NIST has key-generation cases per set
 
 
-def round_trips(own, keypair, tally, na, failures):
+def round_trips(own, keypair, tally, na, failures, nists=False):
     """roundTrip (see the module docstring), through `own`: VendorDSA.drawing(),
-    or the harness adapter for a harness that ignores the randomness it is
-    given. For each signing interface own has with a verifier, 25 new key
-    pairs (NIST's `keypair`, where own makes none), and with each a signature
-    that own has to accept, and to refuse for a message with another last
-    byte. The messages are of 0 to 13,824 bytes; the contexts, where own takes
-    one, of 0 to 255. Returns the entry points whose results were checked."""
+    or the adapter of a harness that ignores the randomness it is given, or
+    keeps its signing keys as seeds. For each signing interface own has with a
+    verifier, 25 new key pairs (NIST's `keypair`, where own makes none), and
+    with each a signature that own has to accept, and to refuse for a message
+    with another last byte. The messages are of 0 to 13,824 bytes; the
+    contexts, where own takes one, of 0 to 255. Returns the entry points whose
+    results were checked.
+
+    What own makes has to be as long as FIPS 204 says, or its signing key 32
+    bytes if it is known to keep the seed (HarnessDSA.detect_key_form): a
+    harness can hand back anything, where a C library fills a buffer. `nists`,
+    for a harness: one signature more, with NIST's `keypair`. A library whose
+    keys have a layout of its own agrees with itself."""
     stage, makes_keys = 'roundTrip', own.via('keygen')
     if not makes_keys and keypair is None:
         return []                           # no key to sign with: not run
     text, seen, p, t = bytes(range(256)) * 54, set(), 0, 0
     signers, unchecked = [], []
+    pk_n, sk_n, sig_n = DSA_SIZES[own.param_set]
+    if getattr(own, 'seed_sk', False):
+        sk_n = 32
 
     def refused(i, mu):
         """What is wrong with what own made, or None."""
         def signed(sign, verify, m, *ctx):
             sig = sign(m, *ctx, bytes(32), sk)
+            if len(sig) != sig_n:
+                return f"a signature of {len(sig)} bytes, not {sig_n}"
             if not verify(m, *ctx, sig, pk):
                 return "rejected its own signature"
             other = m[:-1] + bytes([m[-1] ^ 1]) if m else b'm'
             return "accepted its signature for another message" if (
                 verify(other, *ctx, sig, pk)) else None
         try:
-            pk, sk = own.keygen(bytes([i, mu]) * 16) if makes_keys else keypair
-            if pk in seen:
-                return "a key pair it had returned before"
-            if makes_keys:
+            if makes_keys and i < ROUND_TRIPS:
+                pk, sk = own.keygen(bytes([i, mu]) * 16)
+                if (len(pk), len(sk)) != (pk_n, sk_n):
+                    return f"a key pair of {len(pk)} and {len(sk)} bytes, not {pk_n} and {sk_n}"
+                if pk in seen:
+                    return "a key pair it had returned before"
                 seen.add(pk)
+            else:
+                pk, sk = keypair
             if mu:
                 return signed(own.sign_mu, own.verify_mu, text[i:i + 64])
             m, pure = text[:i ** 3], (own.sign_pure, own.verify_pure)
@@ -997,12 +1019,13 @@ def round_trips(own, keypair, tally, na, failures):
             unchecked.append(own.entry(sign))
             continue
         signers.append(own.entry(sign))
-        for i in range(ROUND_TRIPS):
+        for i in range(ROUND_TRIPS + nists):
             why = refused(i, mu)
             p, t = p + (why is None), t + 1
             if why and len(failures) < 50:
-                failures.append({'stage': stage, 'detail': why, 'case': f"key pair {i + 1}, "
-                                 + ("an external mu" if mu else f"a {i ** 3}-byte message")})
+                failures.append({'stage': stage, 'detail': why, 'case': (
+                    f"key pair {i + 1}, " if i < ROUND_TRIPS else "NIST's key pair, ")
+                    + ("an external mu" if mu else f"a {len(text[:i ** 3])}-byte message")})
     if not signers:
         na[stage] = (ROUND_TRIPS, "no signing entry point with a verifier to check it: "
                                   "what the library makes from its own randomness is not "
