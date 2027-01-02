@@ -371,6 +371,7 @@ def ntru_checks(f, g, F_, logn):
 class _Tally:
     def __init__(self):
         self.detail, self.na, self.failures, self._failed = {}, {}, [], set()
+        self.partly = set()     # stages with cases that do not apply, and others that do
 
     def rec(self, stage, ok, case, detail=""):
         p, t = self.detail.get(stage, (0, 0))
@@ -382,9 +383,13 @@ class _Tally:
             self.failures.append({"stage": stage, "case": case, "detail": detail})
             self._failed.add(stage)
 
-    def not_applicable(self, stage, count, why):
+    def not_applicable(self, stage, count, why, some=False):
+        """`count` cases of a stage that do not apply; with `some`, others of
+        its cases do, and the stage must still have run."""
         c, _ = self.na.get(stage, (0, why))
         self.na[stage] = (c + count, why)
+        if some:
+            self.partly.add(stage)
 
 
 def run(v):
@@ -405,7 +410,7 @@ def run(v):
                 # Neither API takes a public-key length: the library would
                 # read past the buffer, which tests nothing but the caller.
                 T.not_applicable("reject", 1, "a wrong-length public key: the API "
-                                 "takes no key length")
+                                 "takes no key length", some=True)
                 continue
             if v.padded and what == "trailing garbage byte":
                 msig = v.frame(blob) + b"\x01"
@@ -459,7 +464,7 @@ def run(v):
                 T.rec("keyGen", ok, f"key {k}: {name}", why if not ok else "")
         except F.Reject:
             T.not_applicable("keyGen", 1 + len(KEY_CHECKS),
-                             "secret key not in the reference encoding")
+                             "secret key not in the reference encoding", some=True)
         if not v.has("sign"):
             T.not_applicable("sign", len(SIGN_MESSAGES) * SIGS_PER_MESSAGE,
                              "no signing entry point")
@@ -558,8 +563,9 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
     """Audit a third-party FN-DSA library; see the module docstring.
 
     Returns None when it cannot be audited at all (an ambiguous symbol, or no
-    entry point). Otherwise a dict with 'detail' {stage: (p, t)},
-    'not_applicable' {stage: (count, reason)}, 'via', 'failures', and 'fpr'
+    entry point). Otherwise a dict with 'status', 'outcomes' {stage: outcome}
+    (pq_verify.verdict), 'detail' {stage: (p, t)}, 'not_applicable'
+    {stage: (count, reason)}, 'via', 'failures', and 'fpr'
     (the arithmetic stages' seed and what they bound). fpr_seed (32 bytes)
     replays an earlier run's arithmetic inputs. signatures: how many the
     sampler stage asks for (default fndsa_stats.SIGNATURES; 0 skips it, as
@@ -605,15 +611,27 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
             T.detail["ct:" + op] = st
         if "no_signer" in ct:
             T.not_applicable("ct:sign", 1, ct["no_signer"])
+    # Each stage's outcome, and the verdict from them alone (pq_verify.verdict).
+    # The stages this audit requires are named, so one that never ran is not
+    # run, not absent: every stage above, each of which the run scores or
+    # declares not applicable; the emulated arithmetic's, unless pq-verify's
+    # own reference could not be confirmed; and, where it was asked for,
+    # signing under memcheck. That reference, constant time that could not run
+    # and branches it could not judge are checks that could not be made; when
+    # nothing else fails, that is the result, not FINDINGS PRESENT.
+    from . import verdict as V
+    cannot = {fndsa_fpr.UNCONFIRMED, "ct:cannot-verify", "ct:unavailable"}
+    required = list(STAGES)
+    if fndsa_fpr.UNCONFIRMED not in T.detail:
+        required += fndsa_fpr.STAGES
+    if constant_time and not {"ct:cannot-verify", "ct:unavailable"} & set(T.detail):
+        required.append("ct:sign")
+    outcomes = V.stage_outcomes(T.detail, required=required, cannot=cannot,
+                                not_applicable=set(T.na) - T.partly)
+    status, verified = V.verdict(outcomes)
     p_all = sum(p for p, _ in T.detail.values())
     t_all = sum(t for _, t in T.detail.values())
     na_all = sum(c for c, _ in T.na.values())
-    verified = p_all == t_all and t_all > 0
-    # Constant time that cannot be judged is CANNOT VERIFY; when nothing else
-    # fails, that is the result, not FINDINGS PRESENT.
-    others_fail = any(p < t for s, (p, t) in T.detail.items() if s != "ct:cannot-verify")
-    status = ("VERIFIED (draft)" if verified else
-              "FINDINGS PRESENT" if t_all and others_fail else "CANNOT VERIFY")
     via = {"verify": v.sym.get("verify"), "reject": v.sym.get("verify"),
            "open": v.sym.get("open"), "keyGen": v.sym.get("keypair"),
            "sign": v.sym.get("sign"), "sampler": v.sym.get("sign")}
@@ -641,8 +659,12 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
                     continue
                 c, why = T.na[s]
                 print(f"  n/a   {s:12s} {c}: {why}")
+        if fndsa_fpr.UNCONFIRMED in T.detail:
+            print(f"  CANNOT VERIFY  fpr_*: not checked: pq-verify's own reference could "
+                  f"not be confirmed: {fpr['reference']}")
         for f in T.failures[:5]:
             print(f"        ✗ {f['stage']} {f['case']}: {f['detail']}")
+        V.print_never_ran(outcomes)
         zs = [(k, c["z"]) for k, c in sampler.get("checks", {}).items() if c["z"] is not None]
         if zs:
             print(f"  sampler: {sampler['signatures']} signatures under one key; "
@@ -659,7 +681,7 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
         if ct is not None:
             _print_constant_time(ct)
         print("=" * 68)
-        print(f"  RESULT: {p_all}/{t_all} — {status}"
+        print(f"  RESULT: {p_all}/{t_all} — {status}" + (" (draft)" if verified else "")
               + (f"   ({na_all} not applicable to this API)" if na_all else ""))
         print(f"  {F.DRAFT_NOTE}")
         print("  Signing is checked for validity, encoding and nonce reuse, not")
@@ -671,7 +693,8 @@ def pqverify_audit_fndsa(so_path, param_set="FN-DSA-512", symbols=None, verbose=
             print("  The emulated arithmetic is checked function by function; the FFT")
             print("  built on it is not.")
         print("=" * 68)
-    return {"verified": verified, "status": status, "passed": p_all, "total": t_all,
+    return {"verified": verified, "status": status, "outcomes": outcomes,
+            "passed": p_all, "total": t_all,
             "detail": T.detail, "not_applicable": {k: list(x) for k, x in T.na.items()},
             "not_applicable_total": na_all, "via": via, "abi": v.abi,
             "padded": v.padded, "failures": T.failures, "library": v.path,

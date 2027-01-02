@@ -41,6 +41,14 @@ LMS, XMSS, XMSSMT = 1, 2, 3
 CAN_VERIFY, CAN_KEYGEN, CAN_SIGN, CAN_STATE = 1, 2, 4, 8
 SCHEME_NAME = {LMS: "LMS", XMSS: "XMSS", XMSSMT: "XMSS^MT"}
 
+# The stages the pinned vectors give cases to, as cases() makes them (the
+# tests hold this to it). One that no case reached was not checked.
+VECTOR_STAGES = (
+    "LMS verify [NIST]", "LMS verify [pqc-kat]", "LMS verify [liboqs]",
+    "LMS verify [RFC 8554]", "LMS keyGen [NIST]", "LMS keyGen [pqc-kat]",
+    "LMS sigGen [pqc-kat]", "XMSS verify [pqc-kat]", "XMSS verify [liboqs]",
+    "XMSS keyGen [pqc-kat]", "XMSS sigGen [pqc-kat]", "XMSS^MT verify [liboqs]")
+
 DEFAULT_BUDGET = 10_000_000       # hash calls per tree: every height-10 tree (C is fast)
 DEFAULT_PER_GROUP = 2             # keyGen/sigGen cases per parameter set
 FULL_BUDGET = 300_000_000         # height 16 and LMS height 15 (C is fast)
@@ -505,9 +513,41 @@ class _T:
         table[stage] = (c + 1, why or reason)
 
 
+def _outcomes(T, asked, unsupported, left_out, implemented, state_keys):
+    """Each stage's outcome (pq_verify.verdict): the vectors' stages, and each
+    scheme's `malformed` and `state`.
+
+    `asked`, `unsupported` and `left_out` are the vectors' stages with a case
+    that the library was asked, that its adapter declares unsupported, and
+    that was over the budget or sampled. A stage whose every case is
+    unsupported does not apply, nor does a scheme's `malformed` where the
+    library verifies none of it. A stage all of whose remaining cases were
+    left out is in the report's `not_run`, with a partial scope, and has no
+    outcome: leaving it out was this run's choice. Every other stage is
+    required, so one without a result, whatever the reason, was not run."""
+    from . import verdict as V
+    required, no_case = [], []
+    for key in VECTOR_STAGES:
+        if key in asked or key not in unsupported | left_out:
+            required.append(key)
+        elif key not in left_out:
+            no_case.append(key)
+    for sch, name in SCHEME_NAME.items():
+        verified = any(k.startswith(f"{name} verify [") for k in asked)
+        (required if verified else no_case).append(f"{name} malformed")
+        if sch in state_keys:
+            required.append(f"{name} state")
+        elif sch not in implemented or f"{name} state" in T.na:
+            no_case.append(f"{name} state")
+    return V.stage_outcomes(T.detail, required=required, not_applicable=no_case)
+
+
 def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose=True):
     """Audit an LMS/XMSS library built with a pqv_hbs adapter; see the module
-    docstring. full=True lifts the per-group cap and raises the budget."""
+    docstring. full=True lifts the per-group cap and raises the budget.
+
+    The result's 'status' and 'verified' follow from its 'outcomes' alone
+    ({stage: outcome}, pq_verify.verdict)."""
     budget = budget if budget is not None else (FULL_BUDGET if full else DEFAULT_BUDGET)
     per_group = per_group if per_group is not None else (None if full else DEFAULT_PER_GROUP)
     v = HBSAdapter(so_path)
@@ -523,6 +563,8 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
     groups = {}
     malformed_done = set()
     unsupported, implemented = {}, set()
+    # what became of the stages' cases, for their outcomes
+    asked, declared, left_out, state_keys = set(), set(), set(), set()
     for c in cases():
         sch = SCHEME_NAME[c['scheme']]
         stage = f"{sch} {c['kind'] if c['kind'] != 'sign' else 'sigGen'}".replace('keygen', 'keyGen')
@@ -531,10 +573,12 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
         need = {'verify': CAN_VERIFY, 'keygen': CAN_KEYGEN, 'sign': CAN_SIGN}[c['kind']]
         if not caps & need:
             unsupported.setdefault(stage, set()).add(c['set'])
+            declared.add(key)
             T.bump(T.na, stage, None)
             continue
         implemented.add(c['scheme'])
         if c['kind'] == 'verify':
+            asked.add(key)
             ok = v.verify(c['scheme'], c['pk'], c['msg'], c['sig'])
             T.rec(key, ok == c['want'], c['label'],
                   None if ok == c['want'] else
@@ -552,14 +596,17 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
                           None if not got else "accepted")
             continue
         if c['cost'] > budget:
+            left_out.add(key)
             T.bump(T.not_run, stage, f"tree over budget (up to {c['cost']:,} hash calls)")
             continue
         gk = (stage, c['set'])
         if per_group is not None and groups.get(gk, 0) >= per_group:
+            left_out.add(key)
             T.bump(T.not_run, stage, f"sampled: {per_group} per parameter set "
                                      f"(--audit-hbs-full runs all)")
             continue
         groups[gk] = groups.get(gk, 0) + 1
+        asked.add(key)
         if c['kind'] == 'keygen':
             got = v.keygen(c['scheme'], c['typ'], c['ots'], c['seed'])
         else:
@@ -600,6 +647,7 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
                            f"first (--audit-hbs-full runs all)")
         for row in chosen:
             implemented.add(row[0])
+            state_keys.add(row[0])
             with tempfile.TemporaryDirectory(prefix="pqv-hbs-state-") as wd:
                 _state_lifecycle(v, T, row, wd)
     else:
@@ -619,11 +667,13 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
             why = (f"{v.name} has no {what} for {len(sets)} parameter set(s), e.g. "
                    + ", ".join(sorted(sets)[:2]))
         T.na[stage] = (T.na[stage][0], why)
+    from . import verdict as V
+    outcomes = _outcomes(T, asked, declared, left_out, implemented, state_keys)
+    status, verified = V.verdict(outcomes)
     p_all = sum(p for p, _ in T.detail.values())
     t_all = sum(t for _, t in T.detail.values())
     na_all = sum(c for c, _ in T.na.values())
     nr_all = sum(c for c, _ in T.not_run.values())
-    verified = p_all == t_all and t_all > 0
     if verbose:
         for s, (p, t) in sorted(T.detail.items()):
             print(f"  {'PASS' if p == t else 'FAIL'}  {s:40s} {p}/{t}")
@@ -633,9 +683,9 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
             print(f"  ----  {s:40s} {c} not run: {why}")
         for f in T.failures[:5]:
             print(f"        ✗ {f['stage']}: {f['case']}: {f['detail']}")
+        V.print_never_ran(outcomes)
         print("=" * 72)
-        print(f"  RESULT: {p_all}/{t_all} — "
-              f"{'VERIFIED' if verified else 'FINDINGS PRESENT' if t_all else 'CANNOT VERIFY'}"
+        print(f"  RESULT: {p_all}/{t_all} — {status}"
               + (f"   ({na_all} not applicable, {nr_all} not run)" if na_all or nr_all else ""))
         print("  This audits the library's own verify/keygen/sign against the pinned")
         if v.stateful:
@@ -647,7 +697,8 @@ def pqverify_audit_hbs(so_path, budget=None, per_group=None, full=False, verbose
             print("  vectors. Its adapter has no state functions, so leaf reuse -- a")
             print("  one-time key used twice -- was NOT checked. Not a side-channel review.")
         print("=" * 72)
-    return {'verified': verified, 'passed': p_all, 'total': t_all, 'detail': T.detail,
+    return {'verified': verified, 'status': status, 'outcomes': outcomes,
+            'passed': p_all, 'total': t_all, 'detail': T.detail,
             'not_applicable': {k: list(x) for k, x in T.na.items()},
             'not_applicable_total': na_all,
             'not_run': {k: list(x) for k, x in T.not_run.items()}, 'not_run_total': nr_all,

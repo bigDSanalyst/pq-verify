@@ -39,6 +39,17 @@ versioning](https://semver.org/spec/v2.0.0.html).
   versions that the workflows, the Action, the container image and
   SECURITY.md's container command use. The image had moved to Python 3.15,
   which the suite had never run on, with every check green.
+- **A test of the unit tests of pq-verify's own verdict code**
+  (`tests/test_inward_mutation.py`). It plants one small mistake at a time in
+  the code between an audit's checks and its verdict, and a unit test has to
+  fail on each. That code is all of `pq_verify/verdict.py` and, in
+  `pq_verify/response.py`, the comparison of an answer and the scoring of an
+  LMS signature. The mistakes, 457 of them: `!=` for `==`, `or` for `and`, a
+  condition that always holds, a number one off, one outcome for another, only
+  the first of several looked at, and so on. The unit tests there were missed
+  192 of them, and the whole suite 96, eight of which would have scored a wrong
+  answer as right. The tests that were lacking are in
+  `tests/test_scoring_units.py`. None of them found a defect in the code.
 
 ### Changed
 
@@ -46,17 +57,22 @@ versioning](https://semver.org/spec/v2.0.0.html).
   results are the same. Its SLH-DSA suite takes about 40 seconds instead of
   28, as long as the reference library, `slh-dsa`, has no compiled build for
   3.15.
-- **`--audit-kem`, `--audit-dsa` and `--audit-slhdsa` take their verdict from
-  each stage's outcome** (`pq_verify/verdict.py`), as `--audit-mceliece` has
-  since 2.21.0.
+- **Nine audits take their verdict from each stage's outcome**
+  (`pq_verify/verdict.py`): `--audit-mceliece`, which has since 2.21.0, and
+  now `--audit-kem`, `--audit-dsa`, `--audit-slhdsa`, `--audit-fndsa`,
+  `--audit-hqc`, `--audit-hbs`, `--audit-harness` and `--audit-contained`.
   - **What could have gone unseen.** These audits compared how many checks
-    passed with how many ran. A NIST stage that no vector reached already
-    failed the audit. An edge-case stage, the accumulated vectors or a
-    constant-time operation that never ran would have been in neither number,
-    and the audit `VERIFIED`, exit 0, without it. Nothing in the code loses a
-    stage. Each audit now names the stages it requires, and one that never
-    ran makes it `CANNOT VERIFY`, exit 1, with a `PQV000` finding that names
-    the stage.
+    passed with how many ran. A stage that never ran would have been in
+    neither number, and the audit `VERIFIED`, exit 0, without it. (For
+    NIST's stages in `--audit-kem`, `--audit-dsa` and `--audit-slhdsa`, a
+    separate rule already failed the audit.) Nothing in the code loses a
+    stage while the others pass. Each audit now names the stages it requires,
+    and one that never ran makes it `CANNOT VERIFY`, exit 1, with a `PQV000`
+    finding that names the stage.
+  - **Cases that do not apply no longer stand in for the rest of their
+    stage.** Some cases of Classic McEliece's `keyGen` and `decaps` may not
+    apply to a library. If the others had never run, the whole stage counted
+    as not applicable, and the audit was `VERIFIED`. Now they must have run.
   - **The reports** have a new field, `outcomes`: each stage's outcome. They
     no longer repeat the status their audit gave. They take the outcomes, and
     check their counts, their findings and that status against them; a
@@ -64,17 +80,48 @@ versioning](https://semver.org/spec/v2.0.0.html).
   - **The rule** also refuses a stage that has cases and is said not to apply
     or not to have run. A failing stage said not to apply was `VERIFIED`.
     `pq_verify.coverage.status`, the rule these audits used, is gone.
-  - **Classic McEliece's `scope`** said that every case had run, beside
-    `CANNOT VERIFY`, when a stage the audit requires had not. It now counts
-    that stage as not run, as ML-DSA's and SLH-DSA's do.
+  - **Other results that change:**
+    - `--audit-fndsa`, where pq-verify's own reference for the emulated
+      arithmetic cannot be confirmed on the machine, was `VERIFIED` with
+      that arithmetic not applicable. It is `CANNOT VERIFY`.
+    - `--audit-fndsa --constant-time` where that check cannot be made (without
+      Valgrind, say) was `FINDINGS PRESENT`. It is `CANNOT VERIFY`, as in the
+      other audits, unless something else fails. Exit 1 either way.
+    - `--audit-contained` for a library that its filter stopped said that its
+      scope was complete, and its report did not say why the run stopped. The
+      scope is partial, and a `PQV000` finding beside the filter's own says
+      why.
+    - `--audit-harness` and `--audit-contained`, where the audit found
+      something and the run could not be ended or confirmed either, said the
+      second only in a note. A `PQV000` finding beside the others now says it.
+    - `--audit-contained`, if the sealed copy it ran is no longer what was
+      hashed, lists no stage: what it found would be about another file. It is
+      `CANNOT VERIFY`, as before.
+    - `--audit-harness` and `--audit-contained` passed over a decapsulation
+      vector that lacked its key, ciphertext or shared secret, and did not say
+      so. They are `CANNOT VERIFY`, as `--audit-kem` is. No vector shipped with
+      pq-verify lacks one.
+    - `--audit-hbs` for an adapter that supports no parameter set was `CANNOT
+      VERIFY` with no finding. A `PQV000` finding now says that nothing was
+      checked.
+    - `--audit-hbs` for a library that accepts no valid signature: malformed
+      ones are made from a valid one it accepted, so it was never asked about
+      them, and the report did not say so. A `PQV000` finding now does, beside
+      the failures.
+    - A report's `scope` could say that every case had run, beside `CANNOT
+      VERIFY`: Classic McEliece's, for example, when constant time was asked
+      for and could not run. It now counts as not run a check that could not
+      be made and a stage that never ran.
+    - `pqverify_audit_fndsa`'s `status` is `VERIFIED`, where it was `VERIFIED
+      (draft)`. What the audit prints still says draft.
   - **Tests.** `tests/test_verdict_routes.py` takes away the result of every
-    stage of the three audits in turn, through the command line, and every
-    case of each edge stage. It plants each way a report can disagree with
-    its audit.
-  - **Still to move:** the other reports. The five library audits among them
-    (`--audit-fndsa`, `--audit-hqc`, `--audit-hbs`, `--audit-harness`,
-    `--audit-contained`) would still be `VERIFIED` without a stage they had
-    lost ([LIMITS.md](LIMITS.md#verdicts)).
+    stage of each audit in turn, through the command line, and every case of
+    each edge stage (Classic McEliece's stages in `tests/test_pqverify.py`
+    and `tests/test_verdict_gates.py`). It plants each way a report can
+    disagree with its audit.
+  - **Still to move:** the scan and `--audit-so`, `--audit-source`, the
+    prompt/response and hybrid verdicts, and pq-verify's checks of its own
+    references ([LIMITS.md](LIMITS.md#verdicts)).
 - **v2.24.0 has its own Zenodo deposit**,
   [10.5281/zenodo.25281379](https://doi.org/10.5281/zenodo.25281379).
   CITATION.cff, the README's DOI badge, its citation and its BibTeX entry

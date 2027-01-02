@@ -52,6 +52,15 @@ from . import hqc as H
 
 STAGES = ("encode", "rm-decode", "rm-symmetry", "rs-decode", "code-decode", "bounds")
 SYMMETRY_ROUNDS = 8
+# What each stage calls: any of these roles the library exports. `bounds`
+# watches every call, so it always applies.
+STAGE_ROLES = {
+    "encode": ("rs_encode", "rm_encode", "code_encode"),
+    "rm-decode": ("rm_decode",),
+    "rm-symmetry": ("rm_decode",),
+    "rs-decode": ("rs_decode",),
+    "code-decode": ("code_decode",),
+}
 _ROLES = {
     "rs_encode": r"reed_solomon_encode$",
     "rs_decode": r"reed_solomon_decode$",
@@ -257,7 +266,8 @@ def pqverify_audit_hqc(so_path, param_set="HQC-1", symbols=None, verbose=True,
     """Audit a third-party HQC decoder; see the module docstring.
 
     Returns None when it cannot be audited (an ambiguous symbol, no decoder
-    entry point). Otherwise {'detail': {stage: (p, t)}, 'via', 'failures',
+    entry point). Otherwise {'status', 'outcomes': {stage: outcome}
+    (pq_verify.verdict), 'detail': {stage: (p, t)}, 'via', 'failures',
     'seed', ...}. The vectors are fresh each run unless `seed` is given; the
     seed is reported so a finding can be replayed."""
     from .core import DEGRADED
@@ -288,9 +298,15 @@ def pqverify_audit_hqc(so_path, param_set="HQC-1", symbols=None, verbose=True,
         print(f"  reference: pq_verify.hqc   seed: {seed}")
         print("=" * 68)
     T = run(v, C, cases, H.Stream(f"pq-verify hqc symmetry {seed}"))
+    # Each stage's outcome, and the verdict from them alone (pq_verify.verdict).
+    # A stage none of whose entry points the library exports does not apply.
+    # Each is required otherwise: one that never ran is not run, not absent.
+    from . import verdict as V
+    no_entry = [s for s, roles in STAGE_ROLES.items() if not any(map(v.has, roles))]
+    outcomes = V.stage_outcomes(T.detail, required=STAGES, not_applicable=no_entry)
+    status, verified = V.verdict(outcomes)
     p_all = sum(p for p, _ in T.detail.values())
     t_all = sum(t for _, t in T.detail.values())
-    verified = p_all == t_all and t_all > 0
     via = {"encode": ", ".join(v.sym[r] for r in ("rs_encode", "rm_encode", "code_encode")
                                if v.sym.get(r)) or None,
            "rm-decode": v.sym.get("rm_decode"), "rm-symmetry": v.sym.get("rm_decode"),
@@ -309,13 +325,14 @@ def pqverify_audit_hqc(so_path, param_set="HQC-1", symbols=None, verbose=True,
             print(f"  not exported (not audited): {', '.join(missing)}")
         for f in T.failures[:5]:
             print(f"        ✗ {f['stage']} {f['case']}: {f['detail']}")
+        V.print_never_ran(outcomes)
         print("=" * 68)
-        status = "VERIFIED" if verified else ("FINDINGS PRESENT" if t_all else "CANNOT VERIFY")
         print(f"  RESULT: {p_all}/{t_all} — {status}")
         print(f"  {H.TRACK_NOTE}")
         print("  Not a side-channel review.")
         print("=" * 68)
-    return {"verified": verified, "passed": p_all, "total": t_all, "detail": T.detail,
+    return {"verified": verified, "status": status, "outcomes": outcomes,
+            "passed": p_all, "total": t_all, "detail": T.detail,
             "via": via, "not_exported": missing, "failures": T.failures,
             "library": v.path, "profile": profile, "seed": seed,
             "rm_symmetry": {"rounds": SYMMETRY_ROUNDS, "ties_skipped": T.ties_skipped},

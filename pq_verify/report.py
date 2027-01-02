@@ -22,7 +22,8 @@ import pathlib
 import re
 
 from . import coverage as _coverage
-from .verdict import NOT_RUN as _NOT_RUN, finalize, never_ran as _never_ran
+from .verdict import (CANNOT_CHECK as _CANNOT_CHECK, NOT_RUN as _NOT_RUN, finalize,
+                      never_ran as _never_ran)
 
 SARIF_VERSION = "2.1.0"
 SARIF_SCHEMA = ("https://raw.githubusercontent.com/oasis-tcs/sarif-spec/"
@@ -470,10 +471,20 @@ def to_json_response(result):
 
 
 def _not_run_stages(result):
-    """_scope's not_run arguments for the stages no vector reached."""
+    """_scope's not_run arguments: the stages no vector reached, and the checks
+    that could not be made. A run that could not be confirmed as a whole
+    (harness_audit.RUN) left no check out."""
+    from .harness_audit import RUN
     outcomes = result.get("outcomes")
-    n = (list(outcomes.values()).count(_NOT_RUN) if isinstance(outcomes, dict) else 0)
-    return {"not_run": n, "not_run_why": "stage(s) no vector reached"} if n else {}
+    got = [o for s, o in outcomes.items() if s != RUN] if isinstance(outcomes, dict) else []
+    kinds = [(got.count(o), why) for o, why in (
+        (_NOT_RUN, "stage(s) no vector reached"),
+        (_CANNOT_CHECK, "check(s) that could not be made")) if o in got]
+    if not kinds:
+        return {}
+    return {"not_run": sum(n for n, _ in kinds),
+            "not_run_why": kinds[0][1] if len(kinds) == 1 else
+            ", ".join(f"{n} {why}" for n, why in kinds)}
 
 
 def _finalize_audit(doc, result, scheme, findings=False):
@@ -505,7 +516,7 @@ def _finalize_audit(doc, result, scheme, findings=False):
 
 
 def _scope(checked, not_applicable=0, not_run=0, na_why=None,
-           not_run_why="sampled or over budget"):
+           not_run_why="sampled or over budget", stopped=False):
     """What a verdict covers, as data.
 
     VERIFIED says every check that ran passed. It does not say how many did
@@ -513,9 +524,11 @@ def _scope(checked, not_applicable=0, not_run=0, na_why=None,
     decides that), and signing is sampled within a budget by default. Without
     this field a VERIFIED over one parameter set and a VERIFIED over all of
     them read the same. --require-full-coverage fails on a partial scope.
+    `stopped`: the run ended before it had asked everything, so what it found
+    first is all it checked.
     """
-    complete = checked > 0 and not not_applicable and not not_run
-    bits = []
+    complete = checked > 0 and not not_applicable and not not_run and not stopped
+    bits = ["the run stopped before the rest"] if stopped and checked else []
     if not_applicable:
         bits.append(f"{not_applicable} not applicable"
                     + (f" ({na_why})" if na_why else ""))
@@ -896,6 +909,8 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
     doc["standard"] = "FIPS 206 (draft)"
     doc["parameter_set"] = param_set
     doc["library"] = library or (result or {}).get("library")
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
     if result is None:
         doc.update(status="CANNOT VERIFY", verified=False, stages={}, symbols={},
                    not_applicable={},
@@ -903,12 +918,9 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
                    findings=["cannot verify: " + (
                        reason or "no FN-DSA entry point could be bound unambiguously")],
                    finding_rules=["PQV000"], finding_keys=["cannot-verify"])
-        return doc
+        return finalize(doc, {})
+    doc["verified"], doc["status"] = False, "CANNOT VERIFY"
     p, t = result.get("passed", 0), result.get("total", 0)
-    doc["verified"] = bool(result.get("verified"))
-    doc["status"] = "VERIFIED" if doc["verified"] else (
-        "CANNOT VERIFY" if result.get("status") == "CANNOT VERIFY" or not t
-        else "FINDINGS PRESENT")
     ct = result.get("constant_time")
     if ct:
         doc["constant_time"] = ct
@@ -934,6 +946,13 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
     fails = result.get("failures") or []
     findings, finding_rules, finding_keys = [], [], []
     for k, v in (result.get("detail") or {}).items():
+        if k == "fpr:cannot-verify" and v[0] != v[1]:
+            # the library exports the functions, and nothing could judge them
+            add_finding(findings, finding_rules, finding_keys, "PQV000", k,
+                        "FN-DSA (draft): emulated arithmetic (fpr_*): cannot verify: "
+                        "pq-verify's own reference could not be confirmed: "
+                        f"{(result.get('fpr') or {}).get('reference')}")
+            continue
         if k.startswith("ct:") and v[0] != v[1]:
             from .ct_fndsa import describe
             ct = ct or {}
@@ -968,8 +987,8 @@ def to_json_fndsa_audit(result, artifact=None, param_set=None, library=None,
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
     doc["scope"] = _scope(t, result.get("not_applicable_total", 0),
-                          na_why="the API cannot express them")
-    return doc
+                          na_why="the API cannot express them", **_not_run_stages(result))
+    return _finalize_audit(doc, result, "FN-DSA (draft)")
 
 
 def to_json_slhdsa_audit(result, artifact=None, param_set=None, library=None, reason=None):
@@ -1160,17 +1179,17 @@ def to_json_hqc_audit(result, artifact=None, param_set=None, library=None, reaso
     doc["standard"] = _HQC_STANDARD
     doc["parameter_set"] = param_set
     doc["library"] = library or (result or {}).get("library")
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
     if result is None:
         doc.update(status="CANNOT VERIFY", verified=False, stages={}, symbols={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (
                        reason or "no HQC decoder entry point could be bound unambiguously")],
                    finding_rules=["PQV000"], finding_keys=["cannot-verify"])
-        return doc
+        return finalize(doc, {})
+    doc["verified"], doc["status"] = False, "CANNOT VERIFY"
     p, t = result.get("passed", 0), result.get("total", 0)
-    doc["verified"] = bool(result.get("verified"))
-    doc["status"] = "VERIFIED" if doc["verified"] else (
-        "FINDINGS PRESENT" if t else "CANNOT VERIFY")
     doc["profile"] = result.get("profile")
     doc["seed"] = result.get("seed")
     if result.get("rm_symmetry"):
@@ -1194,8 +1213,9 @@ def to_json_hqc_audit(result, artifact=None, param_set=None, library=None, reaso
     missing = doc["not_exported"]
     doc["summary"] = {"checks_passed": p, "checks_total": t, "findings": len(findings)}
     doc["scope"] = _scope(t, len(missing),
-                          na_why="entry points not exported: " + ", ".join(missing))
-    return doc
+                          na_why="entry points not exported: " + ", ".join(missing),
+                          **_not_run_stages(result))
+    return _finalize_audit(doc, result, "HQC")
 
 
 def artifact_harness(path, command):
@@ -1210,26 +1230,33 @@ def artifact_harness(path, command):
     return a
 
 
-def to_json_harness_audit(result, artifact=None):
-    """Native schema for pqverify_audit_harness."""
+def _harness_document(result, artifact):
+    """The harness audit's report, and the contained audit's, which is a
+    harness audit: all of it but the verdict, which each sets last."""
     doc = _envelope("pq-verify/harness-audit-result", artifact)
     doc["protocol"] = "crucible-jsonl"
     for k in ("parameter_set", "implementation", "command", "vectors",
               "deterministic", "harness_notes", "calls"):
         doc[k] = result.get(k)
-    doc["status"] = result["status"]
-    doc["verified"] = bool(result.get("verified"))
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
+    doc["status"], doc["verified"] = "CANNOT VERIFY", False
     doc["stages"] = {k: {"passed": v[0], "total": v[1]}
                      for k, v in (result.get("detail") or {}).items()}
     doc["not_applicable"] = {k: {"count": v[0], "reason": v[1]}
                              for k, v in (result.get("not_applicable") or {}).items()}
     fails = result.get("failures") or []
+    ps = result.get("parameter_set")
     findings, finding_rules, finding_keys = [], [], []
-    if result["status"] == "CANNOT VERIFY":
-        add_finding(findings, finding_rules, finding_keys, "PQV000", "cannot-verify",
-                    "cannot verify: " + (result.get("reason") or "nothing checked"))
     for k, v in (result.get("detail") or {}).items():
-        if v[0] != v[1]:
+        if k.startswith(_coverage.NOT_RUN):
+            add_finding(findings, finding_rules, finding_keys, "PQV000", k,
+                        f"{ps}: " + _coverage.finding(k[len(_coverage.NOT_RUN):]))
+        elif k == "decapsSkipped":
+            add_finding(findings, finding_rules, finding_keys, "PQV000", f"stage:{k}",
+                        f"{ps}: {v[1]} decapsulation vector(s) lack dk, c or k and were "
+                        f"not run")
+        elif v[0] != v[1]:
             first = next((f for f in fails if f["stage"] == k), None)
             where = f"; first: {first['case']}: {first['detail']}" if first else ""
             # The contained worker's own stage, what its filter stopped or a
@@ -1239,7 +1266,11 @@ def to_json_harness_audit(result, artifact=None):
             # --audit-dsa does, is deferred.
             add_finding(findings, finding_rules, finding_keys,
                         "PQV011" if k == "containment" else "PQV016", f"stage:{k}",
-                        f"{result.get('parameter_set')}: stage {k}: {v[0]}/{v[1]}{where}")
+                        f"{ps}: stage {k}: {v[0]}/{v[1]}{where}")
+    if result.get("reason"):
+        # the run could not be made, ended or confirmed, whatever it found
+        add_finding(findings, finding_rules, finding_keys, "PQV000", "cannot-verify",
+                    "cannot verify: " + result["reason"])
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
         findings, finding_rules, finding_keys)
@@ -1247,9 +1278,16 @@ def to_json_harness_audit(result, artifact=None):
                       "checks_total": result.get("total", 0),
                       "not_applicable": result.get("not_applicable_total", 0),
                       "findings": len(findings)}
-    doc["scope"] = _scope(result.get("total", 0), result.get("not_applicable_total", 0),
-                          na_why="the protocol or this harness cannot express them")
     return doc
+
+
+def to_json_harness_audit(result, artifact=None):
+    """Native schema for pqverify_audit_harness."""
+    doc = _harness_document(result, artifact)
+    doc["scope"] = _scope(result.get("total", 0), result.get("not_applicable_total", 0),
+                          na_why="the protocol or this harness cannot express them",
+                          **_not_run_stages(result))
+    return _finalize_audit(doc, result, result.get("parameter_set"))
 
 
 def to_json_contained_audit(result):
@@ -1260,7 +1298,7 @@ def to_json_contained_audit(result):
         result.get("reason") or "the library could not be read"))
     if result.get("loaded_objects"):
         art["loaded_objects"] = result["loaded_objects"]
-    doc = to_json_harness_audit(result, artifact=art)
+    doc = _harness_document(result, art)
     doc["schema"] = "pq-verify/contained-audit-result"
     doc["protocol"] = "crucible-jsonl (pq-verify's contained worker)"
     doc["library"] = result.get("library")
@@ -1273,27 +1311,29 @@ def to_json_contained_audit(result):
     why = "; ".join(f"{c} fresh questions not asked: {r}" if k == "fresh" else f"{c} {k}: {r}"
                     for k, (c, r) in (result.get("not_applicable") or {}).items())
     doc["scope"] = _scope(result.get("total", 0), result.get("not_applicable_total", 0),
-                          na_why=why or None)
-    return doc
+                          na_why=why or None, stopped=bool(result.get("stopped")),
+                          **_not_run_stages(result))
+    return _finalize_audit(doc, result, result.get("parameter_set"))
 
 
 def to_json_hbs_audit(result, artifact=None, library=None, reason=None):
     """Native schema for pqverify_audit_hbs. Not applicable (the library
     does not implement it) and not run (over budget or sampled) are listed
-    separately and never counted as passed."""
+    separately and never counted as passed. `summary.not_run` counts those
+    cases; `scope.not_run`, a stage that never ran as well."""
     doc = _envelope("pq-verify/hbs-audit-result", artifact)
     doc["library"] = library or (result or {}).get("library")
+    # Placeholders that keep the fields' order: the verdict is set last, by
+    # _finalize_audit, from the stages' outcomes the audit reports.
     if result is None:
         doc.update(status="CANNOT VERIFY", verified=False, stages={},
                    not_applicable={}, not_run={},
                    summary={"checks_passed": 0, "checks_total": 0, "findings": 1},
                    findings=["cannot verify: " + (reason or "no pqv_hbs adapter")],
                    finding_rules=["PQV000"], finding_keys=["cannot-verify"])
-        return doc
+        return finalize(doc, {})
+    doc["verified"], doc["status"] = False, "CANNOT VERIFY"
     p, t = result.get("passed", 0), result.get("total", 0)
-    doc["verified"] = bool(result.get("verified"))
-    doc["status"] = "VERIFIED" if doc["verified"] else (
-        "FINDINGS PRESENT" if t else "CANNOT VERIFY")
     doc["implementation"] = result.get("name")
     doc["vectors"] = result.get("vectors")
     doc["budget"] = result.get("budget")
@@ -1312,6 +1352,13 @@ def to_json_hbs_audit(result, artifact=None, library=None, reason=None):
             add_finding(findings, finding_rules, finding_keys, "PQV009", f"stage:{k}",
                         f"LMS/XMSS: stage {k}: {v[0]}/{v[1]}"
                         + (f"; first: {first['case']}: {first['detail']}" if first else ""))
+    lost = _not_run_stages(result)
+    if not t and not lost:
+        # the adapter declares everything unsupported, or this run left out
+        # all that it does support
+        add_finding(findings, finding_rules, finding_keys, "PQV000", "cannot-verify",
+                    "cannot verify: LMS/XMSS: nothing was checked: the library's adapter "
+                    "supports no case of pq-verify's vectors within this run's budget")
     doc["failures"] = fails
     doc["findings"], doc["finding_rules"], doc["finding_keys"] = finding_triples(
         findings, finding_rules, finding_keys)
@@ -1319,10 +1366,15 @@ def to_json_hbs_audit(result, artifact=None, library=None, reason=None):
                       "not_applicable": result.get("not_applicable_total", 0),
                       "not_run": result.get("not_run_total", 0),
                       "findings": len(findings)}
+    # Not run: the cases this run left out, and the stages no case reached.
+    left_out, why = result.get("not_run_total", 0), "sampled or over budget"
+    if lost:
+        why = (f"{left_out} {why}; {lost['not_run']} {lost['not_run_why']}" if left_out
+               else lost["not_run_why"])
     doc["scope"] = _scope(t, result.get("not_applicable_total", 0),
-                          result.get("not_run_total", 0),
+                          left_out + lost.get("not_run", 0), not_run_why=why,
                           na_why="declared unsupported by the library's adapter")
-    return doc
+    return _finalize_audit(doc, result, "LMS/XMSS")
 
 
 def to_json_source_audit(result):

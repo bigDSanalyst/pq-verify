@@ -3548,13 +3548,12 @@ def _ct_doc(scheme, leaks, policy=(), failed=None):
                               "leaks": {"encaps": [], "decaps": list(leaks)}}},
             param_set="mceliece348864")
     elif scheme == "FN-DSA":
-        doc = report.to_json_fndsa_audit({
-            "verified": False, "status": "FINDINGS PRESENT", "passed": 1, "total": 2,
-            "detail": {"sign": (1, 1), "ct:sign": (0, 1)},
-            "constant_time": {"stages": {"sign": (0, 1)},
-                              "leaks": [dict(lk, where="sign.c:10",
-                                             why="not a site the signer takes by design")
-                                        for lk in leaks]}}, param_set="FN-DSA-512")
+        doc = report.to_json_fndsa_audit(as_audited(
+            {"sign": (1, 1), "ct:sign": (0, 1)},
+            constant_time={"stages": {"sign": (0, 1)},
+                           "leaks": [dict(lk, where="sign.c:10",
+                                          why="not a site the signer takes by design")
+                                     for lk in leaks]}), param_set="FN-DSA-512")
     else:
         doc = report.to_json_dsa(as_audited(
             {"ct:keyGen": (1, 1), "ct:sign": (0, 1)},
@@ -6836,6 +6835,15 @@ def test_hbs_audit_passes_a_correct_library_and_runs_every_stage(tmp_path):
     assert all(v[1] for v in r["not_run"].values())
 
 
+def test_hbs_audit_names_every_stage_its_vectors_have(tmp_path):
+    """The audit requires the stages in VECTOR_STAGES, so that one which no
+    case reached is not run. One missing from the list would go unmissed."""
+    from pq_verify import hbs_audit as A
+    kinds = {"verify": "verify", "keygen": "keyGen", "sign": "sigGen"}
+    had = {f"{A.SCHEME_NAME[c['scheme']]} {kinds[c['kind']]} [{c['source']}]" for c in A.cases()}
+    assert set(A.VECTOR_STAGES) == had and len(A.VECTOR_STAGES) == len(had)
+
+
 def test_hbs_audit_catches_a_verifier_that_accepts_everything(tmp_path):
     path, keep = _hbs_shim(tmp_path, verify=lambda s, pk, m, sig: True)
     r = _audit_hbs(path, budget=0)
@@ -6915,12 +6923,10 @@ def test_hbs_vendor_rows_and_mutants_are_well_formed_and_published():
 
 def test_hbs_audit_report_and_rule():
     from pq_verify.report import to_json_hbs_audit
-    doc = to_json_hbs_audit({"verified": False, "passed": 1, "total": 2,
-                             "detail": {"LMS malformed": (1, 2)},
-                             "failures": [{"stage": "LMS malformed", "case": "x: q = 2^h",
-                                           "detail": "accepted"}],
-                             "not_applicable": {}, "not_run": {}, "name": "lib"},
-                            library="lib.so")
+    doc = to_json_hbs_audit(as_audited(
+        {"LMS malformed": (1, 2)}, failures=[{"stage": "LMS malformed", "case": "x: q = 2^h",
+                                              "detail": "accepted"}],
+        not_applicable={}, not_run={}, name="lib"), library="lib.so")
     assert doc["schema"] == "pq-verify/hbs-audit-result"
     assert doc["status"] == "FINDINGS PRESENT"
     assert "q = 2^h" in doc["findings"][0] and doc["finding_rules"][0] == "PQV009"
@@ -8849,7 +8855,7 @@ def test_ct_fndsa_sites_are_compared_without_the_namespace():
 
 def test_fndsa_audit_constant_time_without_a_signer_is_not_applicable(tmp_path):
     r = _fndsa_audit(_fndsa_shim(tmp_path), constant_time=True)
-    assert r["verified"] and r["status"] == "VERIFIED (draft)"
+    assert r["verified"] and r["status"] == "VERIFIED"
     assert not any(s.startswith("ct:") for s in r["detail"])
     c, why = r["not_applicable"]["ct:sign"]
     assert c == 1 and "no keypair or signing entry point" in why
@@ -9065,24 +9071,35 @@ def test_fpr_seed_is_recorded_and_replays_the_same_inputs(tmp_path):
 
 def test_fpr_reference_that_cannot_be_confirmed_stops_the_stage(tmp_path, monkeypatch):
     """If the reference and this machine's floating point disagree, or
-    ApproxExp strays from exp, no answer is judged: not applicable with the
-    reason, and the run degraded -- never a pass, never a finding."""
+    ApproxExp strays from exp, no answer is judged: never a pass, never a
+    finding. The library does export the functions, so they do apply, and the
+    audit is CANNOT VERIFY, saying why, with the run degraded. It was VERIFIED
+    with the stages listed as not applicable."""
     from pq_verify import fndsa_fpr as P
     from pq_verify.core import DEGRADED
+    from pq_verify.report import to_json_fndsa_audit
     monkeypatch.setitem(DEGRADED, "skipped_checks", [])
     real = P.hardware
     monkeypatch.setattr(P, "hardware", lambda op, a, b=None: real(op, a, b) ^ (op == "div"))
     so = _fndsa_shim(tmp_path, fpr=())
     r = _fndsa_audit(so)
-    assert not any(s.startswith("fpr_") for s in r["detail"]) and r["verified"]
-    assert all("could not be confirmed" in w for w in _fpr_na(r).values())
+    assert not any(s.startswith("fpr_") for s in r["detail"]) and not _fpr_na(r)
+    assert r["detail"]["fpr:cannot-verify"] == (0, 1)
+    assert (r["status"], r["verified"]) == ("CANNOT VERIFY", False)
+    assert {s for s, o in r["outcomes"].items() if o not in ("pass", "not_applicable")} \
+        == {"fpr:cannot-verify"} and r["outcomes"]["fpr:cannot-verify"] == "cannot_check"
     assert "disagree on fpr_div" in r["fpr"]["reference"]
     assert DEGRADED["skipped_checks"] == ["FN-DSA emulated arithmetic (FN-DSA-512)"]
+    doc = to_json_fndsa_audit(r, param_set="FN-DSA-512")
+    assert (doc["status"], doc["finding_rules"], doc["finding_keys"]) \
+        == ("CANNOT VERIFY", ["PQV000"], ["fpr:cannot-verify"])
+    assert "could not be confirmed" in doc["findings"][0]
+    assert "disagree on fpr_div" in doc["findings"][0]
     monkeypatch.setattr(P, "hardware", real)
     monkeypatch.setattr(P, "EXPM_C", P.EXPM_C[:6] + (P.EXPM_C[6] + (1 << 40),) + P.EXPM_C[7:])
     r = _fndsa_audit(so)
     assert "beyond 2^-50" in r["fpr"]["reference"]
-    assert not any(s.startswith("fpr_") for s in r["detail"])
+    assert not any(s.startswith("fpr_") for s in r["detail"]) and not r["verified"]
 
 
 def test_fndsa_cli_reports_and_replays_the_arithmetic(tmp_path):
@@ -9808,25 +9825,30 @@ class _StandInHarness:
 
 
 def _harness_cli(tmp_path, monkeypatch, runner, close_raises=None):
-    """--audit-harness through the CLI with the stand-ins: (exit, report)."""
+    """--audit-harness through the CLI with the stand-ins: (exit, report, what
+    it printed)."""
     import errno, json, sys
-    from pq_verify import harness_audit
+    from pq_verify import core, harness_audit
+    # The summary lists all that this process skipped: other tests' checks too.
+    monkeypatch.setitem(core.DEGRADED, "skipped_checks", [])
     monkeypatch.setattr(harness_audit, "Harness", _StandInHarness)
     monkeypatch.setattr(harness_audit, "run_kem", runner)
     monkeypatch.setattr(_StandInHarness, "close_raises", close_raises)
     out = tmp_path / "h.json"
     code, text = _cli("--audit-harness", sys.executable, "ML-KEM-512",
                       "--accumulated", "0", "--json", str(out))
-    return code, json.loads(out.read_text())
+    return code, json.loads(out.read_text()), text
 
 
 def _passes(h, ps, load, **kw):
-    return {"keyGen": (2, 2), "encaps": (2, 2)}, {}, [], {}
+    return ({"keyGen": (2, 2), "encaps": (2, 2)}, {}, [], {},
+            {"keyGen": "pass", "encaps": "pass"})
 
 
 def _finds_a_fault(h, ps, load, **kw):
     return ({"keyGen": (2, 2), "encaps": (1, 2)}, {},
-            [{"stage": "encaps", "case": "tcId 7", "detail": "wrong ciphertext"}], {})
+            [{"stage": "encaps", "case": "tcId 7", "detail": "wrong ciphertext"}], {},
+            {"keyGen": "pass", "encaps": "fail"})
 
 
 def _disk_full(h, ps, load, **kw):
@@ -9857,10 +9879,13 @@ _CANT_STOP = OSError(5, "Input/output error")
 def test_a_harness_audit_that_cannot_end_cleanly_still_reports(tmp_path, monkeypatch, runner,
                                                                close_raises, status, why):
     """CANNOT VERIFY, or the findings when there are any, in a written report,
-    exit 1: what a harness that dies already gives. Each reason is kept."""
-    code, doc = _harness_cli(tmp_path, monkeypatch, runner, close_raises)
+    exit 1: what a harness that dies already gives. Each reason is kept, and
+    the audit prints it, once."""
+    code, doc, text = _harness_cli(tmp_path, monkeypatch, runner, close_raises)
     assert code == 1 and doc["status"] == status and doc["verified"] is False
     assert why in doc["findings"], doc["findings"]
+    said = [ln for ln in text.splitlines() if "Errno" in ln]
+    assert len(said) == 1 and said[0].startswith("  CANNOT VERIFY: "), text
     if close_raises:
         assert [n for n in doc["harness_notes"] if "could not be stopped cleanly" in n]
 
@@ -12016,7 +12041,7 @@ def _no_valgrind(v):
 def test_mceliece_audit_that_could_not_check_constant_time_cannot_verify(tmp_path, monkeypatch):
     """Everything else passing, and constant time asked for and not run: it
     read FINDINGS PRESENT, though nothing was found. CANNOT VERIFY, exit 1,
-    the reason kept."""
+    the reason kept. Its scope said that every case had run."""
     from pq_verify import mceliece_audit
     monkeypatch.setattr(mceliece_audit, "constant_time", _no_valgrind)
     code, text, doc = _mce_cli(tmp_path, _mceliece_shim(tmp_path, "mceliece348864"),
@@ -12028,6 +12053,7 @@ def test_mceliece_audit_that_could_not_check_constant_time_cannot_verify(tmp_pat
     assert doc["outcomes"] == {"ct:unavailable": "cannot_check", "decaps": "pass",
                                "encaps": "pass", "keyGen": "pass"}
     assert "RESULT: 40/41 — CANNOT VERIFY" in text
+    assert "SCOPE: partial: 41 checked; 1 not run (check(s) that could not be made)" in text
 
 
 def test_mceliece_audit_with_a_required_stage_that_never_ran_is_not_verified(tmp_path,
@@ -12053,6 +12079,32 @@ def test_mceliece_audit_with_a_required_stage_that_never_ran_is_not_verified(tmp
     assert doc["findings"] == ["cannot verify: Classic McEliece: stage encaps was not "
                                "run, so it was not checked"]
     assert "FAIL  encaps   not run" in text
+
+
+@pytest.mark.parametrize("ps, keys, stage, why", [
+    ("mceliece348864f", lambda: _mce_f_keys("T"), "keyGen", "the pivots record"),
+    ("mceliece348864", lambda: _mce_keys("A"), "decaps", "no key had the zero element"),
+], ids=["keyGen", "decaps"])
+def test_mceliece_cases_that_do_not_apply_do_not_hide_a_stage_that_never_ran(
+        tmp_path, monkeypatch, ps, keys, stage, why):
+    """Some of the stage's cases do not apply to these keys. Without the
+    others the audit was VERIFIED, the stage not applicable: its other
+    checks had not run."""
+    from pq_verify import mceliece_audit
+    so = _mceliece_shim(tmp_path, ps, keys=keys())
+    r = _mce_audit(so, ps)
+    assert (r["status"], r["outcomes"][stage]) == ("VERIFIED", "pass"), r["failures"]
+    assert why in r["not_applicable"][stage][1]
+    real = mceliece_audit.run
+
+    def without_it(v):
+        T = real(v)
+        T.detail.pop(stage)
+        return T
+    monkeypatch.setattr(mceliece_audit, "run", without_it)
+    r = _mce_audit(so, ps)
+    assert (r["status"], r["verified"]) == ("CANNOT VERIFY", False)
+    assert r["outcomes"][stage] == "not_run" and why in r["not_applicable"][stage][1]
 
 
 def test_mceliece_audit_keeps_a_finding_beside_a_check_it_could_not_make(tmp_path,
@@ -14774,6 +14826,7 @@ def test_a_contained_audit_that_asked_no_fresh_question_says_so(tmp_path, monkey
         monkeypatch.setitem(sys.modules, m, None)          # as on a base install
     r = _contained(so, fresh=2, fresh_seed=bytes(range(32)))
     assert r["status"] == "VERIFIED" and r["not_applicable"]["fresh"][0] == 10
+    assert "fresh" not in r["outcomes"]                    # questions, not a stage
     assert core.DEGRADED["deps"] == ["kyber-py"]
     assert core.DEGRADED["skipped_checks"] == ["ML-KEM-512 fresh questions"]
     assert not any("reproduces" in n for n in r["harness_notes"])
@@ -15072,6 +15125,7 @@ def test_a_process_left_behind_is_found_stopped_and_reported(tmp_path):
     assert clean["status"] == "CANNOT VERIFY" and "without its filter" in clean["reason"]
     assert clean["passed"] == clean["total"] > 0 and clean["verified"] is False
     assert clean["containment"]["confirmed_before_load"] is False
+    assert "containment" not in clean["detail"] and clean["outcomes"]["containment"] == "not_run"
 
 
 def test_a_process_orphaned_by_the_workers_death_is_found_stopped_and_reported(tmp_path):
@@ -15147,6 +15201,7 @@ def test_a_crash_or_a_hang_in_a_contained_library_cannot_verify(tmp_path):
 def test_a_write_outside_a_buffer_in_the_worker_is_a_finding(tmp_path):
     r = _contained(_contained_lib(tmp_path, defines=("MUT_OVERRUN",)))
     assert r["status"] == "FINDINGS PRESENT" and _failing(r) == {"bounds"}
+    assert list(r["detail"])[-2:] == ["containment", "bounds"]      # whichever of them fails
     assert "the K buffer, after the end" in r["failures"][0]["case"]
     assert r["detail"]["encaps"] == (25, 25)       # the answers themselves were right
 
@@ -15296,6 +15351,7 @@ def test_contained_audit_cli_gate_report_and_sarif(tmp_path):
     assert doc["artifact"]["loaded_objects"][0]["sha256"] == digest
     assert doc["containment"]["seccomp"] == "filter" and doc["fresh"]["tests_per_group"] == 2
     assert doc["stages"]["fresh:decaps"] == {"passed": 2, "total": 2}
+    assert list(doc["stages"])[-2:] == ["containment", "bounds"]
     # the seed is printed, after the worker is gone, and matches the report
     assert f"seed {doc['fresh']['seed']} (drawn for this run)" in out
     run = _json.loads(sarif.read_text())["runs"][0]
@@ -15452,27 +15508,37 @@ def test_finalize_refuses_a_report_that_disagrees_with_its_outcomes():
 _ROUTE_TESTS = (
     "test_an_audit_that_verifies_reports_the_outcome_of_every_stage",
     "test_a_required_stage_that_never_ran_is_not_verified",
-    "test_a_check_that_could_not_run_cannot_verify",
-    "test_a_finding_stands_beside_a_check_that_could_not_run",
-    "test_an_audit_that_stopped_cannot_verify",
     "test_a_report_that_disagrees_with_its_audit_cannot_verify")
+# a check beside the others that the route may be unable to make
+_COULD_NOT_TESTS = (
+    "test_a_check_that_could_not_run_cannot_verify",
+    "test_a_finding_stands_beside_a_check_that_could_not_run")
+_STOPPED = ("test_an_audit_that_stopped_cannot_verify",)    # in its child process
 _FINALIZED = {
-    "to_json_kem": _ROUTE_TESTS,
-    "to_json_dsa": _ROUTE_TESTS + (
+    "to_json_kem": _ROUTE_TESTS + _COULD_NOT_TESTS + _STOPPED,
+    "to_json_dsa": _ROUTE_TESTS + _COULD_NOT_TESTS + _STOPPED + (
         "test_an_ml_dsa_randomness_finding_is_a_finding_whatever_the_stages_say",),
-    "to_json_slhdsa_audit": _ROUTE_TESTS,
+    "to_json_slhdsa_audit": _ROUTE_TESTS + _COULD_NOT_TESTS + _STOPPED,
+    "to_json_fndsa_audit": _ROUTE_TESTS + _COULD_NOT_TESTS + _STOPPED + (
+        "test_cases_that_do_not_apply_do_not_hide_a_stage_that_never_ran",),
+    "to_json_hqc_audit": _ROUTE_TESTS + _STOPPED,
+    "to_json_hbs_audit": _ROUTE_TESTS + _STOPPED + (
+        "test_cases_that_do_not_apply_do_not_hide_a_stage_that_never_ran",),
+    "to_json_harness_audit": _ROUTE_TESTS + _COULD_NOT_TESTS + (
+        "test_a_harness_that_stopped_cannot_verify",),
+    "to_json_contained_audit": _ROUTE_TESTS + _COULD_NOT_TESTS + (
+        "test_a_contained_worker_that_stopped_is_not_verified",),
     "to_json_mceliece_audit": (
         "test_mceliece_audit_that_could_not_check_constant_time_cannot_verify",
         "test_mceliece_audit_with_a_required_stage_that_never_ran_is_not_verified",
+        "test_mceliece_cases_that_do_not_apply_do_not_hide_a_stage_that_never_ran",
         "test_mceliece_audit_keeps_a_finding_beside_a_check_it_could_not_make",
         "test_mceliece_audit_that_stopped_cannot_verify",
         "test_a_mceliece_report_that_disagrees_with_its_checks_cannot_verify"),
 }
 _NOT_YET_FINALIZED = {
-    "to_json", "to_json_response", "to_json_hbs", "to_json_fndsa", "to_json_fndsa_audit",
-    "to_json_mceliece", "to_json_hqc", "to_json_hqc_audit", "to_json_harness_audit",
-    "to_json_contained_audit", "to_json_hbs_audit", "to_json_source_audit",
-    "to_json_acvp", "to_json_hybrid"}
+    "to_json", "to_json_response", "to_json_hbs", "to_json_fndsa", "to_json_mceliece",
+    "to_json_hqc", "to_json_source_audit", "to_json_acvp", "to_json_hybrid"}
 
 
 def test_every_report_builder_is_finalized_or_listed_as_not_yet():

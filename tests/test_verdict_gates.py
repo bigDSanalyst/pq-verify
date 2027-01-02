@@ -221,7 +221,9 @@ def test_full_coverage_fails_a_partial_harness_audit(tmp_path, monkeypatch):
     argv = ("--audit-harness", sys.executable, "ML-KEM-512", "--accumulated", "0")
     for na in ({}, {"decaps": (3, "the harness cannot express them")}):
         monkeypatch.setattr(harness_audit, "run_kem", lambda h, ps, load, _na=na, **kw: (
-            {"keyGen": (2, 2), "encaps": (2, 2)}, dict(_na), [], {}))
+            {"keyGen": (2, 2), "encaps": (2, 2)}, dict(_na), [], {},
+            dict({"keyGen": "pass", "encaps": "pass"},
+                 **dict.fromkeys(_na, "not_applicable"))))
         (_verified_partial if na else _verified_full)(tmp_path, *argv)
 
 

@@ -932,7 +932,8 @@ final FIPS 206, and it is not part of any FIPS 203/204/205 result.
   emulation of binary64 (`pq_verify/fndsa_fpr.py`), each function is asked
   1,214 to 10,006 questions from Falcon's domain, from a seed the report
   records, and every answer is compared with an exact reference. The
-  reference is checked first against this machine's own floating point.
+  reference is checked first against this machine's own floating point. If
+  they disagree, nothing can judge the library's answers: CANNOT VERIFY.
   - `fpr_scaled`, `fpr_add`, `fpr_mul`, `fpr_div`, `fpr_sqrt`: the exact
     result rounded to nearest, ties to even. The questions include sums and
     products built to land exactly halfway between two doubles, and

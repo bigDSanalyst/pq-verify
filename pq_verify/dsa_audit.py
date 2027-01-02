@@ -833,6 +833,19 @@ def _expected_stages(v):
 _NO_KEY_PAIR = "no NIST key pair for this parameter set"
 
 
+def require_stages(v, tally, na, also=()):
+    """Fail, as not_run:<stage>, each stage the vectors should have reached
+    through v and none did (pq_verify.coverage): _expected_stages(v)'s, and
+    those of `also`, which the caller runs besides. The pre-hash round trips'
+    key pair comes from the source's keyGen vectors: without one they did not
+    run, which is not the same as not applying."""
+    from . import coverage
+    expected = _expected_stages(v) | set(also)
+    if 'preHashVerify' in expected and na.get('preHashVerify', (0, None))[1] == _NO_KEY_PAIR:
+        del na['preHashVerify']               # not run, which require() now says
+    coverage.require(tally, expected, na)
+
+
 def nist_keypair(load, param_set):
     """(pk, sk) of NIST's first keyGen case for the set, or None."""
     p, e = load('ML-DSA-keyGen-FIPS204')
@@ -1145,14 +1158,9 @@ def _audit_dsa(v, param_set, prompt_dir, vector_dir, live, verbose, edge, accumu
     if bounds['outside_total']:
         tally['bounds'] = (0, 1)
     # A stage the source's vectors did not reach was not checked
-    # (pq_verify.coverage). The round trips' key pair comes from the source's
-    # keyGen vectors: without one they did not run, which is not the same as
-    # not applying.
+    # (pq_verify.coverage).
     from . import coverage
-    expected = _expected_stages(v)
-    if 'preHashVerify' in expected and na.get('preHashVerify', (0, None))[1] == _NO_KEY_PAIR:
-        del na['preHashVerify']               # not run, which require() now says
-    coverage.require(tally, expected, na)
+    require_stages(v, tally, na)
     p_all = sum(p for p, _ in tally.values())
     t_all = sum(t for _, t in tally.values())
     na_all = sum(c for c, _ in na.values()) + (edge_res or {}).get('not_applicable', 0)

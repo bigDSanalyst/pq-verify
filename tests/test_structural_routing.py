@@ -219,14 +219,13 @@ def test_contained_audit_files_what_its_filter_stopped_as_pqv011():
     stopped, or a process left behind) was PQV011 through its words "stage
     containment". Every other stage of the harness report is PQV016, so the
     builder names this one; its bounds stage is PQV016."""
-    r = {"status": "FINDINGS PRESENT", "verified": False, "parameter_set": "ML-KEM-512",
-         "passed": 1, "total": 3,
-         "detail": {"keyGen": (1, 1), "containment": (0, 1), "bounds": (0, 1)},
-         "failures": [{"stage": "containment", "case": "ISO-SECCOMP-VIOLATION",
-                       "detail": "the kernel stopped the worker"},
-                      {"stage": "bounds", "case": "encaps argument 2",
-                       "detail": "the library wrote outside a buffer it was given"}]}
-    doc = report.to_json_contained_audit(r)
+    doc = report.to_json_contained_audit(as_audited(
+        {"keyGen": (1, 1), "containment": (0, 1), "bounds": (0, 1)},
+        parameter_set="ML-KEM-512",
+        failures=[{"stage": "containment", "case": "ISO-SECCOMP-VIOLATION",
+                   "detail": "the kernel stopped the worker"},
+                  {"stage": "bounds", "case": "encaps argument 2",
+                   "detail": "the library wrote outside a buffer it was given"}]))
     assert [(f.split(": ")[1], rule) for f, rule in zip(doc["findings"],
                                                         doc["finding_rules"])] \
         == [("stage containment", "PQV011"), ("stage bounds", "PQV016")]
@@ -274,9 +273,8 @@ def test_mldsa_constant_time_requested_but_not_run_is_pqv015():
 
 def test_fndsa_constant_time_that_could_not_run_is_pqv015():
     d = report.to_json_fndsa_audit(
-        {"verified": False, "status": "CANNOT VERIFY", "passed": 1, "total": 2,
-         "detail": {"sign": (1, 1), "ct:unavailable": (0, 1)},
-         "constant_time": {"unavailable": "valgrind is not installed"}},
+        as_audited({"sign": (1, 1), "ct:unavailable": (0, 1)}, cannot={"ct:unavailable"},
+                   constant_time={"unavailable": "valgrind is not installed"}),
         param_set="FN-DSA-512")
     assert _rule_of(d, "FN-DSA (draft): constant time: requested but could not run") \
         == "PQV015"
