@@ -39,6 +39,17 @@ versioning](https://semver.org/spec/v2.0.0.html).
   versions that the workflows, the Action, the container image and
   SECURITY.md's container command use. The image had moved to Python 3.15,
   which the suite had never run on, with every check green.
+- **A test of the unit tests of pq-verify's own verdict code**
+  (`tests/test_inward_mutation.py`). It plants one small mistake at a time in
+  the code between an audit's checks and its verdict, and a unit test has to
+  fail on each. That code is all of `pq_verify/verdict.py` and, in
+  `pq_verify/response.py`, the comparison of an answer and the scoring of an
+  LMS signature. The mistakes, 457 of them: `!=` for `==`, `or` for `and`, a
+  condition that always holds, a number one off, one outcome for another, only
+  the first of several looked at, and so on. The unit tests there were missed
+  192 of them, and the whole suite 96, eight of which would have scored a wrong
+  answer as right. The tests that were lacking are in
+  `tests/test_scoring_units.py`. None of them found a defect in the code.
 
 ### Changed
 
